@@ -2,12 +2,14 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderInput, UiScrollInput, UiScrollResult } from 'claude-code'
 
 import type { Activity, ActivityKind } from '../types'
-import { fileLines, gitDiff, relative } from './capture'
+import { forgetBaseline, forgetBaselines } from './baseline'
+import { fileLines, gitDiff, relative, sessionDiff } from './capture'
 import { diffRows } from './diff'
 import { ago, fitActivity } from './labels'
 import type { CodeRow } from './layout'
 import { autoTop, cellWidth, codeLayout, shortenPath, thumb, wrapRows } from './layout'
 import { isScratchPath } from './parse'
+import { changeStarts, jumpTarget, replaySteps, stepReplay } from './steps'
 import { ACTION, AGE, BADGE, CHIP, FILE_ROWS, HUNK_CONTEXT, LETTER, SCROLL_STEP, TRAIL_ROWS, settings } from './state'
 import { oneLine } from './text'
 
@@ -19,6 +21,12 @@ const scroll = atom({ plugin: 'tailgate', key: 'scroll' } as const, null)
 const lists = atom({ plugin: 'tailgate', key: 'lists' } as const, { files: 0, trail: 0 })
 /** Whether the code window shows the focused file against Git's last commit. */
 const git = atom({ plugin: 'tailgate', key: 'git' } as const, false)
+/** Whether the code window shows the focused file against the session baseline. */
+const session = atom({ plugin: 'tailgate', key: 'session' } as const, false)
+/** A turn replay: the last turn's edits, oldest first, and the one on show. */
+const replay = atom({ plugin: 'tailgate', key: 'replay' } as const, null)
+/** Counts baseline resets, so the pane redraws: the baselines are held in memory. */
+const epoch = atom({ plugin: 'tailgate', key: 'epoch' } as const, 0)
 
 type PaneRender = Extract<RenderInput, { component: 'Pane' }>
 type PaneScroll = UiScrollInput
@@ -46,7 +54,7 @@ async function rowHover($: EngineInterface): Promise<string> {
 }
 
 /** What the code window last drew: the wheel and j/k move it from there. */
-let drawn: { id: string; top: number; maxTop: number; codeTop: number; codeRows: number } | null = null
+let drawn: { id: string; top: number; maxTop: number; codeTop: number; codeRows: number; starts: number[] } | null = null
 
 async function scrollCode($: EngineInterface, by: number) {
   const at = drawn
@@ -55,6 +63,39 @@ async function scrollCode($: EngineInterface, by: number) {
   if (top === at.top) return
   drawn = { ...at, top }
   await update($, scroll, () => ({ id: at.id, top }))
+}
+
+/** n / b: the next / previous change in the diff shown, or while a replay is on the next / previous edit (past the last, back to live). */
+async function stepChange($: EngineInterface, dir: 1 | -1) {
+  const rep = await read($, replay)
+  if (rep && (await read($, pinned)) === null) {
+    const at = stepReplay(rep.at, rep.ids.length, dir)
+    await update($, scroll, () => null)
+    await update($, replay, () => (at === null ? null : { ids: rep.ids, at }))
+    return
+  }
+  const at = drawn
+  if (at === null) return
+  const to = jumpTarget(at.starts, at.top, at.maxTop, dir)
+  if (to !== null) await scrollCode($, to - at.top)
+}
+
+/** r: step through the last turn's edits from the first, or stop. */
+async function toggleReplay($: EngineInterface) {
+  if (await read($, replay)) {
+    await update($, replay, () => null)
+    return
+  }
+  const ids = replaySteps(await read($, activities))
+  if (ids.length === 0) {
+    $.ui.toast('tailgate: no edits to replay yet')
+    return
+  }
+  await update($, pinned, () => null)
+  await update($, scroll, () => null)
+  await update($, git, () => false)
+  await update($, session, () => false)
+  await update($, replay, () => ({ ids, at: 0 }))
 }
 
 /** Where Files and Trail last drew (their rows from the pane's top), so the wheel over one scrolls that list. */
@@ -91,12 +132,17 @@ export async function renderPane($: EngineInterface, e: PaneRender) {
   // Every loop's activity, the main agent's and each subagent's, newest first.
   const pool = list
   const pinnedOne = list.find(a => a.id === pin)
-  const focused = pinnedOne ?? pool.find(a => a.view !== null) ?? pool.find(a => a.path !== null)
+  const replaying = await read($, replay)
+  const replayed = replaying && pin === null ? list.find(a => a.id === replaying.ids[replaying.at]) : undefined
+  const focused = pinnedOne ?? replayed ?? pool.find(a => a.view !== null) ?? pool.find(a => a.path !== null)
   // Git mode swaps the view for the whole file's diff against the last commit, or says why there is none.
   const isGit = await read($, git)
-  const gitView = isGit && focused?.path ? await gitDiff($, focused.path) : null
-  const gitNote = typeof gitView === 'string' ? gitView : null
-  const focus = focused && gitView && typeof gitView !== 'string' ? { ...focused, view: gitView } : focused
+  const isSession = await read($, session)
+  await read($, epoch)
+  const altView = !focused?.path ? null : isGit ? await gitDiff($, focused.path) : isSession ? await sessionDiff($, focused.path) : null
+  const altNote = typeof altView === 'string' ? altView : null
+  // A note takes the code window's place, whatever the activity's own view was.
+  const focus = focused && altView ? { ...focused, view: typeof altView === 'string' ? null : altView } : focused
   const isIdle = list.length === 0
   const agents = await $.agent.list().catch(() => [])
 
@@ -165,7 +211,7 @@ export async function renderPane($: EngineInterface, e: PaneRender) {
     const room = fit(diff, 4)
     codeRows = wrapOnce(view.hunk, room, () => diff)
     codeAuto = Math.max(0, codeRows.findIndex(r => r.t !== ' ') - HUNK_CONTEXT)
-    const what = gitView ? 'git diff vs HEAD, lines' : 'diff lines'
+    const what = !altView ? 'diff lines' : isGit ? 'git diff vs HEAD, lines' : 'diff vs session start, lines'
     place = (from, to) => `${what} ${from.line + 1}–${to.line + 1} of ${diff.length}${view.isCut ? ' (cut)' : ''}`
   } else if (focus?.view?.mode === 'output') {
     const view = focus.view
@@ -183,7 +229,7 @@ export async function renderPane($: EngineInterface, e: PaneRender) {
       codeAuto = Math.max(0, codeRows.length - layout.codeRows)
       place = (from, to) => `output lines ${Math.max(1, from.new)}–${Math.min(to.new, view.lines.length)} of ${view.lines.length}${view.isCut ? ' (cut)' : ''}${view.isFailed ? ' · interrupted' : ''}`
     }
-  } else if (focus?.path && gitNote === null) {
+  } else if (focus?.path && altNote === null) {
     const whole = await fileLines($, focus.path)
     const view = focus.view?.mode === 'source' ? focus.view : null
     const lines = whole ?? view?.lines ?? []
@@ -204,13 +250,13 @@ export async function renderPane($: EngineInterface, e: PaneRender) {
   const maxTop = Math.max(0, codeTotal - layout.codeRows)
   const isScrolled = focus !== undefined && scrolled !== null && scrolled.id === focus.id
   const top = Math.min(maxTop, Math.max(0, isScrolled ? scrolled.top : codeAuto))
-  drawn = focus ? { id: focus.id, top, maxTop, codeTop: layout.codeTop, codeRows: layout.codeRows } : null
+  drawn = focus ? { id: focus.id, top, maxTop, codeTop: layout.codeTop, codeRows: layout.codeRows, starts: changeStarts(codeRows) } : null
   const shown = codeRows.slice(top, top + layout.codeRows)
   const where = shown.length > 0 ? place(shown[0]!, shown[shown.length - 1]!) : ''
 
   const TONE = { ' ': undefined, '+': '#0e2705', '-': '#370603' } as const
   const drawCode = () => {
-    if (shown.length === 0) return <Text dimColor>{gitNote ? `git: ${gitNote}` : '(no preview)'}</Text>
+    if (shown.length === 0) return <Text dimColor>{altNote ? `${isGit ? 'git' : 'session'}: ${altNote}` : '(no preview)'}</Text>
     if (focus?.view?.mode === 'output') {
       const { isReport } = focus.view
       const end = focus.view.lines.length + 1
@@ -318,10 +364,11 @@ export async function renderPane($: EngineInterface, e: PaneRender) {
   ]
   const span = (top: number, total: number, rows: number) => (total > rows ? `${top + 1}–${Math.min(total, top + rows)} of ${total}` : String(total))
 
-  const followLive = () => Promise.all([update($, pinned, () => null), update($, scroll, () => null)])
+  const followLive = () => Promise.all([update($, pinned, () => null), update($, scroll, () => null), update($, replay, () => null)])
   const panel = await codeBackground($)
-  const isLive = pin === null && !isScrolled
-  const chip = isIdle ? { text: '○ IDLE', color: 'inactive' } : pin !== null ? { text: '◎ PINNED', color: 'warning' } : isScrolled ? { text: '◎ SCROLLED', color: 'warning' } : { text: '● LIVE', color: 'claude' }
+  const isReplay = replayed !== undefined && focused === replayed
+  const isLive = pin === null && !isScrolled && !isReplay
+  const chip = isIdle ? { text: '○ IDLE', color: 'inactive' } : pin !== null ? { text: '◎ PINNED', color: 'warning' } : isReplay ? { text: '◎ REPLAY', color: 'warning' } : isScrolled ? { text: '◎ SCROLLED', color: 'warning' } : { text: '● LIVE', color: 'claude' }
   const isChange = (kind: ActivityKind) => kind === 'edit' || kind === 'write'
 
   // A block as OpenCode draws one: an accent bar down its left, a raised fill.
@@ -405,7 +452,7 @@ export async function renderPane($: EngineInterface, e: PaneRender) {
             <Box flexDirection="row" height={1}>
               <Box flexGrow={1} flexShrink={1}>
                 <Text dimColor wrap="truncate-end">
-                  {focus.isHeld ? 'held for review: the file is unchanged' : focus.tool === 'Bash' && focus.view?.mode !== 'output' ? `$ ${oneLine(focus.label)}` : where}
+                  {focus.isHeld ? 'held for review: the file is unchanged' : isReplay && replaying ? `edit ${replaying.at + 1}/${replaying.ids.length} · ${where}` : focus.tool === 'Bash' && focus.view?.mode !== 'output' ? `$ ${oneLine(focus.label)}` : where}
                 </Text>
               </Box>
               <Box flexShrink={0} width={5} justifyContent="flex-end">
@@ -459,7 +506,7 @@ export async function renderPane($: EngineInterface, e: PaneRender) {
                 <Text bold backgroundColor="#1d460f">{' +N '}</Text>
                 <Text bold backgroundColor="#540d06">{' −M '}</Text>
               </Text>
-              <Text dimColor wrap="wrap">p pin · f follow live · j/k scroll · /tailgate clear</Text>
+              <Text dimColor wrap="wrap">p pin · f follow live · j/k scroll · n/b change · s session diff · r replay the last turn · /tailgate clear</Text>
             </Box>
           </Box>,
         )
@@ -537,7 +584,8 @@ export async function renderPane($: EngineInterface, e: PaneRender) {
         <Button key="down" label="↓" hotkey="j" onPress={() => scrollCode($, SCROLL_STEP)} />
         <Button key="top" label="top" hotkey="t" onPress={() => scrollCode($, -codeTotal)} />
         <Button key="end" label="end" hotkey="e" onPress={() => scrollCode($, codeTotal)} />
-        <Button key="git" label={isGit ? 'file' : 'git'} hotkey="g" onPress={() => update($, git, v => !v)} />
+        <Button key="git" label={isGit ? 'file' : 'git'} hotkey="g" onPress={() => Promise.all([update($, git, v => !v), update($, session, () => false)])} />
+        <Button key="session" label={isSession ? 'file' : 'session'} hotkey="s" onPress={() => Promise.all([update($, session, v => !v), update($, git, () => false)])} />
         {/* The row's free right side: what the whole session has touched. */}
         <Box flexGrow={1} flexShrink={1} justifyContent="flex-end">
           {files.length > 0 ? (
@@ -549,8 +597,22 @@ export async function renderPane($: EngineInterface, e: PaneRender) {
           )}
         </Box>
       </Box>
+      <Box flexDirection="row" height={1} gap={1}>
+        <Button key="prev" label="‹ chg" hotkey="b" onPress={() => stepChange($, -1)} />
+        <Button key="next" label="chg ›" hotkey="n" onPress={() => stepChange($, 1)} />
+        <Button key="replay" label="replay" hotkey="r" onPress={() => toggleReplay($)} />
+        {/* The baseline is the file as Claude first changed it this session; a reset makes its next change the new start. */}
+        <Button key="reset" label="reset" hotkey="x" onPress={() => (focus?.path ? resetBaseline($, focus.path) : undefined)} />
+        <Button key="resetAll" label="reset all" hotkey="z" onPress={() => resetBaseline($, 'all')} />
+      </Box>
     </Box>
   )
+}
+
+async function resetBaseline($: EngineInterface, path: string) {
+  if (path === 'all') forgetBaselines()
+  else forgetBaseline(path)
+  await update($, epoch, n => n + 1)
 }
 
 export async function scrollPane($: EngineInterface, e: PaneScroll, next: (e: PaneScroll) => Promise<UiScrollResult>) {

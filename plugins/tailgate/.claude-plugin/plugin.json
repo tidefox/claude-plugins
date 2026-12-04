@@ -1,10 +1,10 @@
 {
   "name": "tailgate",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "author": {
     "name": "tidefox"
   },
-  "description": "Follow the agent: a live sidebar showing the file and lines it is reading, editing or writing right now, like Zed's follow mode",
+  "description": "Follow the agent: a live sidebar showing the file and lines it is reading, editing or writing right now, with a whole-session diff, change jumps and a replay of the last turn's edits",
   "types": "./types/index.d.ts",
   "userConfig": {
     "codeBackground": {

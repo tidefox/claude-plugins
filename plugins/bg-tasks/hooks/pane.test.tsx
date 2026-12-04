@@ -33,6 +33,7 @@ function engine(on: Parameters<TestBody>[1]) {
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('prompt.submit', (_, e) => ({ text: e.text }) as never)
+  on('session.state', (_, e) => ({ status: e.status }))
 }
 
 test('draws the pane blank and idle, with a legend, before anything runs', async ($, on) => {
@@ -115,4 +116,50 @@ test('adds the task count to the footer mode labels, and nothing when none run',
   expect(await footer()).toEqual(['focus', '1 task'])
   await $.tool.call({ tool: 'Bash', command: 'npm run dev', run_in_background: true })
   expect(await footer()).toEqual(['focus', '2 tasks'])
+})
+
+test('tells the person once when the session waits on them, and clears it when they answer', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  engine(on)
+  let focus: string | undefined = 'blurred'
+  on('state.get', { plugin: 'engine', key: 'focus' }, () => ({ value: { value: focus, version: 1 } }) as never)
+  const sent: string[] = []
+  on('ui.notify', (_, e) => {
+    sent.push(String((e as unknown as { text: string }).text))
+    return { value: { isSent: true, channel: 'terminal_bell' } } as never
+  })
+  let modes: readonly string[] = []
+  on('ui.render', { component: 'SessionMode' }, (_, e, next) => {
+    modes = e.props.modes
+    return next(e)
+  })
+  await $.session.start({ cwd: '/work/app', surface: 'terminal', isInteractive: true })
+  const view = async () => {
+    const ui = await $.ui.mount({ plugin: 'bg-tasks', surface: 'terminal', component: 'SessionMode', props: { modes: [] } })
+    await ui.drawn()
+    await ui.unmount()
+    const pane = await $.ui.mount({ plugin: 'bg-tasks', surface: 'terminal', component: 'Pane', requestId: 'bg-tasks', props: props() })
+    const first = (await pane.findAll({ type: 'Text' })).map(t => (t as unknown as { text: string }).text).join('\n')
+    await pane.unmount()
+    return { modes, first }
+  }
+
+  await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
+  expect(sent).toEqual(['waiting on you: a permission prompt is open'])
+  let seen = await view()
+  expect(seen.modes).toEqual(['waiting on you'])
+  expect(seen.first).toContain('waiting on you: a permission prompt is open')
+
+  await $.session.state({ status: 'busy' })
+  expect((await view()).modes).toEqual([])
+
+  // The turn ends with a shell still running: told again; the window in front is told nothing.
+  await $.tool.call({ tool: 'Bash', command: 'npm run dev', run_in_background: true })
+  await $.session.state({ status: 'idle' })
+  expect(sent).toHaveLength(2)
+  expect((await view()).modes).toEqual(['waiting on you', '1 task'])
+  focus = 'focused'
+  await $.session.state({ status: 'busy' })
+  await $.session.state({ status: 'waiting', waitingFor: 'dialog open' })
+  expect(sent).toHaveLength(2)
 })

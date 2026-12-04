@@ -1,0 +1,9 @@
+{
+  "name": "prompt-index",
+  "version": "0.1.0",
+  "author": {
+    "name": "tidefox"
+  },
+  "description": "What you asked and answered in this session: a pane listing your prompts, the answers you gave to questions and your permission decisions, to expand, put back in the prompt or jump to",
+  "types": "./types/index.d.ts"
+}

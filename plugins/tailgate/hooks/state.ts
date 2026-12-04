@@ -19,6 +19,10 @@ export const AGE = 4
 export const CHIP = 10
 export const ACTION = 17
 export const MAX_FILE_CHARS = 4_000_000
+/** A session baseline is a whole file kept in memory: none past this size, this many files, or this many characters together. */
+export const MAX_BASELINE_CHARS = 1_000_000
+export const MAX_BASELINES = 200
+export const MAX_BASELINE_TOTAL = 16_000_000
 export const TRAIL_ROWS = 6
 export const FILE_ROWS = 6
 /** Rows a wheel tick or j/k moves the code window. */

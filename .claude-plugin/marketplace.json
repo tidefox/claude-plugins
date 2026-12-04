@@ -10,8 +10,8 @@
     {
       "name": "gh-ci",
       "source": "./plugins/gh-ci",
-      "description": "Watches CI on PRs Claude drafts or opens, and on the branch's PR: a live pane with per-check status, failed jobs' log tails, merge conflicts and unresolved review threads, the status line, and a notification when CI settles",
-      "version": "0.9.0",
+      "description": "Watches CI on PRs Claude opens and on the branch's PR in a live pane, with failed-job log tails, conflicts and review threads; refuses gh pr merge until checks are green; polls less as a run ages and as the rate limit runs low",
+      "version": "0.10.0",
       "category": "productivity",
       "keywords": [
         "ci",
@@ -25,8 +25,8 @@
     {
       "name": "tailgate",
       "source": "./plugins/tailgate",
-      "description": "Follow the agent: a live sidebar showing the file and lines it is reading, editing or writing right now, like Zed's follow mode",
-      "version": "0.10.0",
+      "description": "Follow the agent: a live sidebar showing the file and lines it is reading, editing or writing right now, with a whole-session diff, change jumps and a replay of the last turn's edits",
+      "version": "0.11.0",
       "category": "productivity",
       "keywords": [
         "follow",
@@ -53,8 +53,8 @@
     {
       "name": "bg-tasks",
       "source": "./plugins/bg-tasks",
-      "description": "What is still running in the background: a live pane listing the crons, /loop wakeups, background shells, monitors and subagents the agent left running, and a task count in the footer",
-      "version": "0.1.0",
+      "description": "What is still running in the background, and when the session is waiting on you: a live pane of crons, /loop wakeups, background shells, monitors and subagents, a task count and a waiting label in the footer, and one notification when a permission prompt or question blocks you",
+      "version": "0.2.0",
       "category": "productivity",
       "keywords": [
         "tasks",
@@ -89,6 +89,59 @@
         "neovim",
         "editor",
         "follow"
+      ]
+    },
+    {
+      "name": "task-board",
+      "source": "./plugins/task-board",
+      "description": "Which task each Claude session is working on, and which work is stuck: a live pane of the repo's git worktrees with their branch, PR and issue, whether a session is live in each, a STALE flag for likely-crashed ones and a COLLISION flag where two worktrees touch the same file",
+      "version": "0.1.0",
+      "category": "productivity",
+      "keywords": [
+        "tasks",
+        "worktree",
+        "sessions",
+        "github",
+        "tui"
+      ]
+    },
+    {
+      "name": "guard",
+      "source": "./plugins/guard",
+      "description": "Blocks the agent before it throws away work GitHub cannot see or leaks a secret: git reset --hard, forced clean, stash drop, a force push to main, rm -r outside the project, printing the environment, reading .env, keys and credentials",
+      "version": "0.1.0",
+      "category": "productivity",
+      "keywords": [
+        "safety",
+        "git",
+        "secrets",
+        "hooks"
+      ]
+    },
+    {
+      "name": "prompt-index",
+      "source": "./plugins/prompt-index",
+      "description": "What you asked and answered in this session: a pane listing your prompts, the answers you gave to questions and your permission decisions, to expand, put back in the prompt or jump to",
+      "version": "0.1.0",
+      "category": "productivity",
+      "keywords": [
+        "prompts",
+        "history",
+        "scrollback",
+        "tui"
+      ]
+    },
+    {
+      "name": "handoff-nudge",
+      "source": "./plugins/handoff-nudge",
+      "description": "Nudges you to write a handoff and /clear while the prompt cache is warm and the note is cheap: a toast when context crosses a threshold, another when you return after the cache expired, and a /handoff command that has the agent write the note",
+      "version": "0.1.0",
+      "category": "productivity",
+      "keywords": [
+        "context",
+        "cache",
+        "handoff",
+        "compact"
       ]
     }
   ]

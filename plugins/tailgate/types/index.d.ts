@@ -41,6 +41,8 @@ export type Activity = {
   /** The edit or write was held for the machine owner to review: the file is unchanged. */
   isHeld?: boolean
   at: number
+  /** Which prompt's turn it ran in (the count of prompts submitted); replay steps through the last turn's edits. */
+  turn?: number
   view: FileView | null
 }
 
@@ -56,6 +58,14 @@ declare module 'claude-code' {
       lists: { files: number; trail: number }
       /** Whether the code window shows the focused file's diff against Git's last commit. */
       git: boolean
+      /** Whether the code window shows the focused file against the session baseline (its content when the agent first changed it). */
+      session: boolean
+      /** A turn replay in progress: the edits' activity ids, oldest first, and the one on show. */
+      replay: { ids: string[]; at: number } | null
+      /** Prompts submitted so far: a turn's number. */
+      turn: number
+      /** Counts baseline resets, so the pane redraws (the baselines themselves are held in memory, not here). */
+      epoch: number
     }
   }
 }

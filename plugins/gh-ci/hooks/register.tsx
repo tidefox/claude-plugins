@@ -2,6 +2,9 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, UiScrollInput, UiScrollResult } from 'claude-code'
 
 import type { Check, CheckBucket, Phase, WatchedPr } from '../types'
+import { findMerged, gatedMerges, mergeBlock } from './gate'
+import { isRateLow, pollInterval } from './pace'
+import type { RateLimit } from './pace'
 
 const PANE = 'gh-ci'
 /** The dock width asked for beside a fullscreen transcript, as follow asks; the person's own drag wins. */
@@ -107,16 +110,22 @@ export function parseStatuses(body: unknown): Check[] {
   })
 }
 
-/** An answer of `gh api -i`: its HTTP status, ETag and body. */
-export function parseHttp(out: string): { status: number; etag: string | null; body: string } {
+/** An answer of `gh api -i`: its HTTP status, ETag, rate limit and body. */
+export function parseHttp(out: string): { status: number; etag: string | null; rate: RateLimit | null; body: string } {
   const at = out.search(/\r?\n\r?\n/)
   const head = at < 0 ? out : out.slice(0, at)
+  const remaining = /^x-ratelimit-remaining:[ \t]*(\d+)/im.exec(head)?.[1]
+  const limit = /^x-ratelimit-limit:[ \t]*(\d+)/im.exec(head)?.[1]
   return {
     status: Number(/^HTTP\/\S+\s+(\d{3})/.exec(head)?.[1] ?? 0),
     etag: /^etag:[ \t]*(.+?)[ \t]*$/im.exec(head)?.[1] ?? null,
+    rate: remaining && limit ? { remaining: Number(remaining), limit: Number(limit) } : null,
     body: at < 0 ? '' : out.slice(at).trim(),
   }
 }
+
+/** The REST rate limit as the last answer reported it (a 304 reports it too). */
+let rate: RateLimit | null = null
 
 /** The last answer of each REST path, by its ETag. */
 const answers = new Map<string, { etag: string; body: string }>()
@@ -130,7 +139,8 @@ const ANSWERS_MAX = 64
 async function getJson($: EngineInterface, path: string): Promise<unknown> {
   const kept = answers.get(path)
   const res = await $.process.run(['gh', 'api', '-i', ...(kept ? ['-H', `If-None-Match: ${kept.etag}`] : []), path])
-  const { status, etag, body } = parseHttp(res.stdout)
+  const { status, etag, rate: seen, body } = parseHttp(res.stdout)
+  if (seen) rate = seen
   if (status === 304 && kept) return JSON.parse(kept.body)
   if (status < 200 || status >= 300) throw new Error((res.stderr.trim() || `gh api ${path}: HTTP ${status || res.exitCode}`).split('\n')[0])
   answers.delete(path)
@@ -369,6 +379,17 @@ export function stripOf(pr: WatchedPr, t: number): { lit: number; color: string 
 }
 const inFlight = new Set<string>()
 
+/** How long since the run began: its oldest running check, else since the watch. */
+function runAge(pr: WatchedPr, t: number) {
+  const starts = pr.checks.filter(c => c.bucket === 'pending' && c.startedAt !== null).map(c => c.startedAt!)
+  return t - (starts.length > 0 ? Math.min(...starts) : pr.addedAt)
+}
+
+/** The wait before a PR is polled again: slower as its run ages and as the rate limit runs low, and in the background. */
+function intervalFor(pr: WatchedPr, t: number) {
+  return pollInterval(pollMs, runAge(pr, t), rate, isWindowFocused ? 1 : UNFOCUSED_SLOWDOWN)
+}
+
 function patch($: EngineInterface, url: string, fields: Partial<WatchedPr>) {
   return update($, prs, list => list.map(pr => (pr.url === url ? { ...pr, ...fields } : pr)))
 }
@@ -472,7 +493,7 @@ async function poll($: EngineInterface, pr: WatchedPr) {
       const key = (next.checks ?? []).map(c => `${c.name}:${c.bucket}`).sort().join('|')
       const isHeld = pr.rerunAt !== null && t - pr.rerunAt < RERUN_HOLD_MS
       if (isHeld || pr.settleKey !== key) {
-        next = { ...next, phase: 'running', settleKey: isHeld ? null : key, polledAt: t - pollMs + CONFIRM_MS }
+        next = { ...next, phase: 'running', settleKey: isHeld ? null : key, polledAt: t - intervalFor({ ...pr, ...next } as WatchedPr, t) + CONFIRM_MS }
       }
     } else if (next.phase === 'running') {
       // Seen running: a quietly watched PR announces when it settles, like any other.
@@ -546,7 +567,7 @@ async function tick($: EngineInterface) {
   if (list.some(isActive) || isFading) await update($, now, () => t)
   const isShown = await read($, paneShown)
   for (const pr of list) {
-    if (isActive(pr) && (pr.polledAt === null || t - pr.polledAt >= every)) void poll($, pr)
+    if (isActive(pr) && (pr.polledAt === null || t - pr.polledAt >= intervalFor(pr, t))) void poll($, pr)
     // The slow lane: review threads (GraphQL, never free) for a running PR, and for a settled one
     // its conflicts too, which it can still gain, while the pane shows it.
     if ((isActive(pr) || isShown) && t - (slowAt.get(pr.url) ?? 0) >= every * UNFOCUSED_SLOWDOWN) {
@@ -572,7 +593,7 @@ async function rerunFailed($: EngineInterface, pr: WatchedPr) {
   }
   $.ui.toast(`Re-running ${runs.length} failed workflow run${runs.length > 1 ? 's' : ''} on #${pr.number}`)
   const t = await $.clock.now()
-  await patch($, pr.url, { phase: 'running', finishedAt: null, settleKey: null, rerunAt: t, polledAt: t - pollMs + 5000, logs: {} })
+  await patch($, pr.url, { phase: 'running', finishedAt: null, settleKey: null, rerunAt: t, polledAt: t - intervalFor({ ...pr, checks: [], addedAt: t }, t) + 5000, logs: {} })
 }
 
 export const register: Register = (on, options) => {
@@ -617,6 +638,22 @@ export const register: Register = (on, options) => {
     await openPane($)
     return { text: 'CI pane opened.' }
   })
+
+  // The merge gate: `gh pr merge` waits while gh-ci knows the PR's checks are not all green.
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    const merges = gatedMerges(e.command)
+    if (merges.length === 0) return next(e)
+    const list = await read($, prs)
+    // The current branch only matters to a merge that names no PR.
+    const branch = merges.some(m => m.arg === undefined) ? ((await $.process.run(['git', 'branch', '--show-current'])).stdout.trim()) : ''
+    for (const target of merges) {
+      const pr = findMerged(list, target, branch)
+      const reason = pr ? mergeBlock(pr) : null
+      if (reason) return { deny: reason }
+      if (!pr || pr.phase === 'waiting' || pr.phase === 'error') $.ui.toast('gh-ci has no CI data for this PR: merge not gated')
+    }
+    return next(e)
+  }).catch(($, e, next) => next(e))
 
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const match = PR_COMMAND.exec(e.command)
@@ -683,7 +720,10 @@ export const register: Register = (on, options) => {
         : active > 0
           ? { text: '● LIVE', color: 'claude' }
           : { text: '○ SETTLED', color: 'inactive' }
-    const who = isIdle ? 'waiting for a pull request' : active > 0 ? `${active} running · every ${pollMs / 1000}s` : 'all settled'
+    // The wait shows as it grows, with why when the rate limit is the reason.
+    const waiting = list.find(isActive)
+    const slowed = isRateLow(rate) ? ' · rate limit low' : ''
+    const who = isIdle ? 'waiting for a pull request' : waiting ? `${active} running · every ${Math.round(intervalFor(waiting, t) / 1000)}s${slowed}` : 'all settled'
 
     const badge = (phase: Phase) => (
       <Text bold color="inverseText" backgroundColor={BADGE[phase].color}>

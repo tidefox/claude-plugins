@@ -1,6 +1,7 @@
 import type { EngineInterface, ToolCallInput, ToolCallResult } from 'claude-code'
 
 import type { Activity, ActivityKind, DiffView, FileView } from '../types'
+import { baselineOf, remember } from './baseline'
 import { buildHunk } from './diff'
 import { BINARY, isScratchPath, namedPaths, parseShell, resultText, grepFiles, shellDir } from './parse'
 import { EDIT_CONTEXT, HUNK_CAP, MAX_ACTIVITIES, MAX_FILE_CHARS, MAX_VIEWS, OUTPUT_LINES, READ_WINDOW, env } from './state'
@@ -58,6 +59,24 @@ export async function gitDiff($: EngineInterface, path: string): Promise<DiffVie
   return result
 }
 
+/** The last session diff, kept while the file and its baseline hold. */
+let shownSession: { path: string; size: number; mtimeMs: number; was: string; result: DiffView | string } | null = null
+
+/** The file against its session baseline, as a diff view, or a few words saying why there is none. */
+export async function sessionDiff($: EngineInterface, path: string): Promise<DiffView | string> {
+  const was = baselineOf(path)
+  if (was === undefined) return 'not changed by Claude yet'
+  if (was === null) return 'over 1 MB: no baseline kept'
+  const stat = await $.fs.stat(path).catch(() => null)
+  const at = shownSession
+  if (stat && at && at.path === path && at.was === was && at.size === stat.size && at.mtimeMs === stat.mtimeMs) return at.result
+  const now = await readText($, path)
+  const view = now === null ? null : diffView(path, was, now)
+  const result = now === null ? 'file unreadable now' : view?.mode === 'diff' ? view : 'same as the baseline'
+  shownSession = stat ? { path, size: stat.size, mtimeMs: stat.mtimeMs, was, result } : null
+  return result
+}
+
 async function askGit($: EngineInterface, path: string): Promise<DiffView | string> {
   const copy = await $.vcs.detect({ path: path.slice(0, path.lastIndexOf('/')) || '/' }).catch(() => null)
   if (!copy) return 'not in a Git working copy'
@@ -88,7 +107,8 @@ function sourceView(path: string, lines: string[], from: number, to: number, pad
 }
 
 function diffView(path: string, before: string, after: string): FileView | null {
-  const hunk = buildHunk(splitLines(before).map(clean), splitLines(after).map(clean))
+  // An empty file has no lines (splitLines gives one blank), so a new file's baseline diffs as all added.
+  const hunk = buildHunk(before === '' ? [] : splitLines(before).map(clean), splitLines(after).map(clean))
   return hunk && { mode: 'diff', path, ...hunk }
 }
 
@@ -157,10 +177,13 @@ async function writePlan($: EngineInterface, path: string, label: string, isTool
       const after = await readText($, path)
       if (after === null) return {}
       if (before === null) {
+        // shortcut: a null `before` also covers a file too big to read; it is then baselined as new, which only costs a noisy diff.
+        remember(path, '')
         const lines = splitLines(after)
         return { label: `${label} (new file)`, endLine: lines.length, added: lines.length, removed: 0, view: sourceView(path, lines, 1, 0, 0, READ_WINDOW) }
       }
       const view = diffView(path, before, after)
+      if (view) remember(path, before)
       return view?.mode === 'diff' ? diffFields(view) : {}
     },
   }
@@ -242,6 +265,7 @@ async function shellPlan($: EngineInterface, command: string, here: string): Pro
       const changed: Found[] = []
       const record = (path: string, was: string | null, now: string | null) => {
         if (now === null || now === was) return
+        remember(path, was ?? '')
         if (was === null) {
           const lines = splitLines(now)
           changed.push({ ...base('write', command, path), line: 1, endLine: lines.length, added: lines.length, removed: 0, view: sourceView(path, lines, 1, 0, 0, READ_WINDOW) })
@@ -331,6 +355,7 @@ export async function plan($: EngineInterface, e: ToolCallInput, here: string): 
         const from = typeof record.originalFile === 'string' ? record.originalFile : before
         const after = ran.isError || ran.deny !== undefined || from === null ? null : await readText($, path)
         const view = after === null || from === null ? null : diffView(path, from, after)
+        if (view && from !== null) remember(path, from)
         return view?.mode === 'diff' ? diffFields(view) : {}
       },
     }
@@ -361,11 +386,11 @@ export async function plan($: EngineInterface, e: ToolCallInput, here: string): 
   return { activity: base('other', tool.replace(/^mcp__/, '').replace(/__/g, ' › ')) }
 }
 
-/** Newest first; only the newest few keep their excerpt. The pinned one stays, excerpt and all. */
+/** Newest first; only the newest few keep their excerpt (an edit's diff stays, for a turn replay). The pinned one stays, excerpt and all. */
 export function trim(list: Activity[], keep: string | null): Activity[] {
   const kept = list.slice(0, MAX_ACTIVITIES)
   const held = keep === null || kept.some(a => a.id === keep) ? undefined : list.find(a => a.id === keep)
   return [...kept, ...(held ? [held] : [])].map((a, i) =>
-    i < MAX_VIEWS || a.id === keep || a.view === null ? a : { ...a, view: null },
+    i < MAX_VIEWS || a.id === keep || a.view === null || (a.view.mode === 'diff' && (a.kind === 'edit' || a.kind === 'write')) ? a : { ...a, view: null },
   )
 }

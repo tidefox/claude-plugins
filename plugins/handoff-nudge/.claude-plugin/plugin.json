@@ -1,0 +1,17 @@
+{
+  "name": "handoff-nudge",
+  "version": "0.1.0",
+  "author": {
+    "name": "tidefox"
+  },
+  "description": "Nudges you to write a handoff and /clear while the prompt cache is warm and the note is cheap: a toast when context crosses a threshold, another when you return after the cache expired, and a /handoff command that has the agent write the note",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "thresholdPercent": {
+      "type": "number",
+      "title": "Context threshold (%)",
+      "description": "Toast once when the context window fills past this share while the prompt cache is warm",
+      "default": 60
+    }
+  }
+}

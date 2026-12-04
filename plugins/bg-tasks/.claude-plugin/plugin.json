@@ -1,9 +1,9 @@
 {
   "name": "bg-tasks",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": {
     "name": "tidefox"
   },
-  "description": "What is still running in the background: a live pane listing the crons, /loop wakeups, background shells, monitors and subagents the agent left running, and a task count in the footer",
+  "description": "What is still running in the background, and when the session is waiting on you: a live pane of crons, /loop wakeups, background shells, monitors and subagents, a task count and a waiting label in the footer, and one notification when a permission prompt or question blocks you",
   "types": "./types/index.d.ts"
 }

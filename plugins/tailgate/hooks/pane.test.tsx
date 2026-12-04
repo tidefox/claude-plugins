@@ -71,7 +71,7 @@ test('follows a read, an edit and a scratchpad write into the pane', async ($, o
     const code = await ui.find({ type: 'Code' })
     // The whole file, the read's first line a third of the way down the window, numbered by the pane's own gutter.
     expect(code?.props.startLine).toBeUndefined()
-    expect(String(code?.props.source).split('\n')[0]).toBe('const line2 = 2')
+    expect(String(code?.props.source).split('\n')[0]).toBe('const line3 = 3')
     expect(await ui.find({ type: 'Text', text: ' 4 ' })).toBeDefined()
     // The lines read are marked, every number padded to the file's widest.
     expect(await ui.find({ type: 'Text', text: '│10 ' })).toBeDefined()
@@ -115,18 +115,18 @@ test('follows a read, an edit and a scratchpad write into the pane', async ($, o
     expect(await ui.find({ type: 'Text', text: /PINNED/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^Read$/ })).toBeDefined()
     // The code window scrolls inside the fixed layout over the whole file.
-    expect(await ui.find({ type: 'Text', text: 'lines 2–25 of 31' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'lines 3–25 of 31' })).toBeDefined()
     await ui.press({ key: 'down' })
-    expect(await ui.find({ type: 'Text', text: 'lines 5–28 of 31' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'lines 6–28 of 31' })).toBeDefined()
     await ui.press({ key: 'up' })
     await ui.press({ key: 'up' })
-    expect(await ui.find({ type: 'Text', text: 'lines 1–24 of 31' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'lines 1–23 of 31' })).toBeDefined()
     await ui.press({ key: 'end' })
-    expect(await ui.find({ type: 'Text', text: 'lines 8–31 of 31' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'lines 9–31 of 31' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /PINNED/ })).toBeDefined()
     // The snap-back button sits beside the chip.
     expect(await ui.find({ type: 'Button', key: 'live' })).toBeDefined()
-    expect(await ui.find({ type: 'Box', key: 'code' })).toMatchObject({ props: { height: 24 } })
+    expect(await ui.find({ type: 'Box', key: 'code' })).toMatchObject({ props: { height: 23 } })
     await ui.press({ key: 'live' })
     expect(await ui.find({ type: 'Text', text: /LIVE/ })).toBeDefined()
     await ui.unmount()
@@ -443,4 +443,74 @@ test("adds what the agent is doing to the footer's labels and passes them on", a
   expect(await footer()).toEqual(['3 tasks'])
   await $.tool.call({ tool: 'Read', file_path: FILE })
   expect(await footer()).toEqual(['3 tasks', 'read src/main.ts:1-3'])
+})
+
+test('diffs a file against the session baseline, jumps between changes, and replays the last turn', async ($, on) => {
+  mock.clock(on, { now: Date.parse('2026-10-20T10:00:00Z') })
+  const SESSION = '/work/app/src/session.ts'
+  const body = (n: number) => Array.from({ length: 60 }, (_, i) => `line ${i + 1}`)
+  const files = new Map<string, string>([[SESSION, body(0).join('\n') + '\n']])
+  on('fs.read', (_, e) => {
+    const text = files.get((e as { path: string }).path)
+    if (text === undefined) throw new Error('ENOENT')
+    return { value: text } as never
+  })
+  on('session.cwd', () => ({ value: '/work/app' }) as never)
+  on('session.root', () => ({ value: '/work/app' }) as never)
+  on('command.register', () => ({ value: undefined }) as never)
+  on('ui.open', () => ({ value: { isPlaced: true } }) as never)
+  on('ui.status', () => ({ value: undefined }) as never)
+  on('ui.toast', () => ({ value: undefined }) as never)
+  on('prompt.submit', (_, e) => ({ text: e.text }) as never)
+  on('tool.call', (_, e) => {
+    if (e.tool === 'Edit') files.set(e.file_path, files.get(e.file_path)!.replace(e.old_string, e.new_string))
+    return { result: {} as never, text: 'ok' }
+  })
+  const mount = () => $.ui.mount({ plugin: 'tailgate', surface: 'terminal', component: 'Pane', requestId: 'tailgate', props: props() })
+  const edit = (from: string, to: string) => $.tool.call({ tool: 'Edit', file_path: SESSION, old_string: from, new_string: to })
+
+  await $.prompt.submit({ text: 'first', origin: { kind: 'composer' }, wait: false } as never)
+  await edit('line 5\n', 'five\n')
+  await $.prompt.submit({ text: 'second', origin: { kind: 'composer' }, wait: false } as never)
+  await edit('line 30\n', 'thirty\n')
+  await edit('line 50\n', 'fifty\n')
+
+  const ui = await mount()
+  await ui.drawn()
+  // The latest edit alone shows its own change only.
+  expect(await diffLines(ui)).not.toContain('line 5\n')
+  // s: both turns' changes together, against the file as first changed.
+  await ui.press({ key: 'session' })
+  expect(await ui.find({ type: 'Text', text: /^diff vs session start, lines/ })).toBeDefined()
+  const all = await diffLines(ui)
+  expect(all).toContain(' line 5\n five\n')
+  expect(all).toContain(' fifty')
+
+  // b / n: the previous and next change.
+  await ui.press({ key: 'prev' })
+  await ui.press({ key: 'next' })
+  await ui.press({ key: 'next' })
+  expect(await diffLines(ui)).toContain(' fifty')
+
+  // x: the file's baseline starts over from now.
+  await ui.press({ key: 'reset' })
+  expect(await ui.find({ type: 'Text', text: 'session: not changed by Claude yet' })).toBeDefined()
+  await edit('line 7\n', 'seven\n')
+  expect(await diffLines(ui)).toContain(' seven')
+  expect(await diffLines(ui)).not.toContain(' fifty')
+  await ui.press({ key: 'session' })
+
+  // r: the edits of the last turn, oldest first; n steps on, past the last is live again.
+  await ui.press({ key: 'replay' })
+  expect(await ui.find({ type: 'Text', text: /REPLAY/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^edit 1\/3 · / })).toBeDefined()
+  expect(await diffLines(ui)).toContain(' thirty')
+  await ui.press({ key: 'next' })
+  expect(await ui.find({ type: 'Text', text: /^edit 2\/3 · / })).toBeDefined()
+  expect(await diffLines(ui)).toContain(' fifty')
+  await ui.press({ key: 'next' })
+  await ui.press({ key: 'next' })
+  expect(await ui.find({ type: 'Text', text: /LIVE/ })).toBeDefined()
+  await ui.press({ key: 'resetAll' })
+  await ui.unmount()
 })

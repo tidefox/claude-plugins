@@ -1,0 +1,7 @@
+{
+  "name": "task-board",
+  "version": "0.1.0",
+  "author": { "name": "tidefox" },
+  "description": "Which task each Claude session is working on, and which work is stuck: a live pane of the repo's git worktrees with their branch, PR and issue, whether a session is live in each, a STALE flag for likely-crashed ones and a COLLISION flag where two worktrees touch the same file",
+  "types": "./types/index.d.ts"
+}

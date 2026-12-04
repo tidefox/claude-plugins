@@ -20,6 +20,10 @@ declare module 'claude-code' {
     'bg-tasks': {
       /** Crons, wakeups, background shells and monitors still standing, newest first. */
       tasks: BackgroundTask[]
+      /** What the session is doing, as `session.state` last said. */
+      session: { status: 'busy' | 'waiting' | 'idle'; waitingFor?: string }
+      /** Why the person was last told the session waits on them; null once it stopped waiting. */
+      waiting: string | null
     }
   }
 }

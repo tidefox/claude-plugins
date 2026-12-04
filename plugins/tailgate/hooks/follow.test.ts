@@ -1,10 +1,12 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { Activity } from '../types'
+import { baselineOf, forgetBaseline, forgetBaselines, remember } from './baseline'
 import { trim } from './capture'
 import { buildHunk, diffRows } from './diff'
 import { autoTop, cellWidth, clip, codeLayout, expandTabs, shortenPath, thumb, wrapCells, wrapRows } from './layout'
 import { grepFiles, isScratchPath, namedPaths, parseShell, shellDir } from './parse'
+import { changeStarts, jumpTarget, replaySteps, stepReplay } from './steps'
 import { clean, lineOf, oneLine, splitLines } from './text'
 import { env } from './state'
 
@@ -198,7 +200,7 @@ test('shortens a path from the middle, keeping its file name', async () => {
 })
 
 test('keeps the layout fixed and centres the focus a third down', async () => {
-  expect(codeLayout(40, 5, 6)).toEqual({ codeTop: 4, codeRows: 20 })
+  expect(codeLayout(40, 5, 6)).toEqual({ codeTop: 4, codeRows: 19 })
   expect(codeLayout(16, 3, 3).codeRows).toBe(4)
   expect(autoTop(50, 300, 30)).toBe(40)
   expect(autoTop(2, 300, 30)).toBe(0)
@@ -232,4 +234,72 @@ test('reads the files a Grep matched, with the first matching line', () => {
 test('cuts a megabyte line, as a minified bundle has, before it is drawn', async () => {
   expect(clean('x'.repeat(3_000_000)).length).toBeLessThan(2000)
   expect(clean('short\x01')).toBe('short')
+})
+
+test('keeps the first content a file had, skips a big one, and forgets on reset', async () => {
+  forgetBaselines()
+  remember('/a', 'one')
+  remember('/a', 'two')
+  expect(baselineOf('/a')).toBe('one')
+  expect(baselineOf('/b')).toBeUndefined()
+  // Over 1 MB: marked, so a later edit does not start a baseline from a mid-session state.
+  remember('/big', 'x'.repeat(1_000_001))
+  remember('/big', 'small')
+  expect(baselineOf('/big')).toBeNull()
+  forgetBaseline('/a')
+  expect(baselineOf('/a')).toBeUndefined()
+  // The total is bounded too: 16 files of 1 MB fit, the 17th is skipped.
+  forgetBaselines()
+  for (let i = 0; i < 17; i++) remember(`/f${i}`, 'y'.repeat(1_000_000))
+  expect(typeof baselineOf('/f15')).toBe('string')
+  expect(baselineOf('/f16')).toBeNull()
+  forgetBaselines()
+  expect(baselineOf('/f0')).toBeUndefined()
+})
+
+test('diffs a new file against an empty baseline as all added', async () => {
+  const h = buildHunk([], ['a', 'b'])
+  expect([h?.added, h?.removed]).toEqual([2, 0])
+})
+
+test('finds where each change starts and jumps between them', async () => {
+  const row = (t: ' ' | '-' | '+', part = 0) => ({ t, part })
+  // ctx, -, +, ctx, wrapped + (two rows), ctx, + at the very end
+  const rows = [row(' '), row('-'), row('+'), row(' '), row('+'), row('+', 1), row(' '), row('+')]
+  const starts = changeStarts(rows)
+  expect(starts).toEqual([1, 4, 7])
+  expect(changeStarts([])).toEqual([])
+  expect(changeStarts([row(' '), row(' ')])).toEqual([])
+  // Windows of 4 rows over 40: a change is framed with 3 rows of context above it.
+  const far = [10, 20, 30]
+  expect(jumpTarget(far, 0, 36, 1)).toBe(7)
+  expect(jumpTarget(far, 7, 36, 1)).toBe(17)
+  expect(jumpTarget(far, 17, 36, 1)).toBe(27)
+  expect(jumpTarget(far, 27, 36, 1)).toBe(null)
+  expect(jumpTarget(far, 27, 36, -1)).toBe(17)
+  expect(jumpTarget(far, 7, 36, -1)).toBe(null)
+  // The last change is capped at the window's end.
+  expect(jumpTarget([39], 0, 30, 1)).toBe(30)
+})
+
+test('replays the last turn that edited, oldest first, and ends back at live', async () => {
+  const row = (id: string, kind: Activity['kind'], turn: number, extra: Partial<Activity> = {}): Activity => ({
+    id, agentId: null, tool: 'Edit', kind, isScratch: false, path: `/${id}`, line: 1, endLine: 1, label: id, added: 1, removed: 0,
+    phase: 'done', at: 0, turn, view: { mode: 'diff', path: `/${id}`, hunk: '@@ -1,0 +1,1 @@\n+x', line: 1, isCut: false, added: 1, removed: 0 }, ...extra,
+  })
+  // Newest first. Turn 2 read and edited; turn 3 (now) has not edited anything yet.
+  const list = [
+    row('r3', 'read', 3, { view: null }),
+    row('e2b', 'edit', 2),
+    row('r2', 'read', 2, { view: null }),
+    row('held', 'edit', 2, { isHeld: true }),
+    row('e2a', 'write', 2),
+    row('e1', 'edit', 1),
+  ]
+  expect(replaySteps(list)).toEqual(['e2a', 'e2b'])
+  expect(replaySteps([row('r', 'read', 1)])).toEqual([])
+  expect(stepReplay(0, 2, 1)).toBe(1)
+  expect(stepReplay(1, 2, 1)).toBe(null)
+  expect(stepReplay(1, 2, -1)).toBe(0)
+  expect(stepReplay(0, 2, -1)).toBe(0)
 })

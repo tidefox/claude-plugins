@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 
 import type { Activity } from '../types'
+import { forgetBaselines } from './baseline'
 import { plan, trim } from './capture'
 import type { Plan } from './capture'
 import { ago, footerWhat, shortPath } from './labels'
@@ -16,8 +17,18 @@ const pinned = atom({ plugin: 'tailgate', key: 'pinned' } as const, null)
 const scroll = atom({ plugin: 'tailgate', key: 'scroll' } as const, null)
 /** How far the person scrolled the Files and Trail lists, in rows from the newest. */
 const lists = atom({ plugin: 'tailgate', key: 'lists' } as const, { files: 0, trail: 0 })
+/** Prompts submitted so far: an activity's turn. */
+const turn = atom({ plugin: 'tailgate', key: 'turn' } as const, 0)
+const replay = atom({ plugin: 'tailgate', key: 'replay' } as const, null)
+const session = atom({ plugin: 'tailgate', key: 'session' } as const, false)
+const epoch = atom({ plugin: 'tailgate', key: 'epoch' } as const, 0)
 
 async function reset($: EngineInterface) {
+  forgetBaselines()
+  await update($, turn, () => 0)
+  await update($, replay, () => null)
+  await update($, session, () => false)
+  await update($, epoch, n => n + 1)
   await update($, activities, () => [])
   await update($, pinned, () => null)
   await update($, scroll, () => null)
@@ -48,6 +59,12 @@ export const register: Register = (on, options) => {
   // A /clear starts a new conversation with no session.start: its trail goes too.
   on('session.end', { reason: 'clear' }, async ($, e, next) => {
     await reset($)
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  // A prompt starts a turn: replay steps through the edits of the last one.
+  on('prompt.submit', async ($, e, next) => {
+    if (e.command === undefined) await update($, turn, n => n + 1)
     return next(e)
   }).catch(($, e, next) => next(e))
 
@@ -102,6 +119,7 @@ export const register: Register = (on, options) => {
       tool: String(e.tool),
       phase: 'running',
       at: await $.clock.now(),
+      turn: await read($, turn),
     }
     const keep = await read($, pinned)
     await update($, activities, list => trim([activity, ...list.filter(a => a.id !== activity.id)], keep))

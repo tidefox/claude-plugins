@@ -8,11 +8,11 @@ export function autoTop(focusAt: number, total: number, rows: number): number {
 /**
  * The fixed layout's rows, top to bottom: header, gap, the focused block (title,
  * info, code rows), then gap + heading + rows for Files and for Trail, and the
- * key hints.
+ * two rows of key buttons.
  */
 export function codeLayout(bodyRows: number, fileRows: number, trailRows: number) {
   const codeTop = 4
-  return { codeTop, codeRows: Math.max(4, bodyRows - codeTop - (2 + fileRows) - (2 + trailRows) - 1) }
+  return { codeTop, codeRows: Math.max(4, bodyRows - codeTop - (2 + fileRows) - (2 + trailRows) - 2) }
 }
 
 // ── cells ──────────────────────────────────────────────────────────────────

@@ -10,6 +10,10 @@ Claude Code plugins by tidefox. This repository is a plugin marketplace.
 | [bg-tasks](plugins/bg-tasks) | What is still running in the background: the crons, /loop wakeups, background shells, monitors and subagents the agent left running, in a pane and a footer count |
 | [path-highlight](plugins/path-highlight) | Underlines the paths the agent touched as you type them in your prompt, in the color of what it did |
 | [nvim-mirror](plugins/nvim-mirror) | Opens each file the agent reads, edits or writes in your Neovim at its line |
+| [task-board](plugins/task-board) | Which task each session works on and which work is stuck: the repo's worktrees with PR and issue, live sessions, STALE and COLLISION flags |
+| [guard](plugins/guard) | Blocks destructive git commands, force pushes to main, `rm -r` outside the project, printing the environment and reading secret files |
+| [prompt-index](plugins/prompt-index) | A pane of your prompts, answers and permission decisions this session, to expand, put back in the prompt or jump to |
+| [handoff-nudge](plugins/handoff-nudge) | Nudges you to hand off and `/clear` while the prompt cache is warm, and a `/handoff` command that writes the note |
 
 ## Install
 
@@ -22,6 +26,10 @@ In a Claude Code terminal session:
 /plugin install bg-tasks --marketplace tidefox/claude-plugins
 /plugin install path-highlight --marketplace tidefox/claude-plugins
 /plugin install nvim-mirror --marketplace tidefox/claude-plugins
+/plugin install task-board --marketplace tidefox/claude-plugins
+/plugin install guard --marketplace tidefox/claude-plugins
+/plugin install prompt-index --marketplace tidefox/claude-plugins
+/plugin install handoff-nudge --marketplace tidefox/claude-plugins
 ```
 
 Answer `y` to add the marketplace, then pick a scope.

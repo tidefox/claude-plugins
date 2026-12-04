@@ -4,11 +4,13 @@ import type { EngineInterface, RenderInput } from 'claude-code'
 import type { BackgroundTask } from '../types'
 import { isAlive } from './tasks'
 import { ago, clip, oneLine } from './text'
+import { WAITING, waitingOn } from './waiting'
 
 export const PANE = 'bg-tasks'
 
 // The engine reads a file's state by scanning it, so each file that reads or writes it declares it itself.
 const tasks = atom({ plugin: 'bg-tasks', key: 'tasks' } as const, [])
+const session = atom({ plugin: 'bg-tasks', key: 'session' } as const, { status: 'idle' as const })
 
 /** A row's kind, as tailgate's Trail names an activity's. */
 const TASK_KIND: Record<BackgroundTask['kind'] | 'agent', { label: string; color: string }> = {
@@ -37,17 +39,19 @@ export async function renderPane($: EngineInterface, e: PaneRender) {
   const width = Math.max(24, e.props.bodyColumns)
   // Background work still standing, then the subagents at work: newest first.
   const agents = await $.agent.list().catch(() => [])
+  const all = await read($, tasks)
+  const why = waitingOn(await read($, session), all, t)
   const taskRows = [
-    ...(await read($, tasks)).filter(x => isAlive(x, t)),
+    ...all.filter(x => isAlive(x, t)),
     ...agents
       .filter(g => g.status === 'running')
       .map(g => ({ id: g.id, kind: 'agent' as const, label: `${g.type}: ${g.description}`, dueAt: null, startedAt: g.startTime })),
   ]
   const isIdle = taskRows.length === 0
 
-  // A fixed layout as tall as the body: the header, a gap, then one block.
+  // A fixed layout as tall as the body: the header, a gap, then one block; a wait takes a row under the header.
   const rows = Math.max(8, e.props.scroll.bodyRows)
-  const blockRows = rows - 2
+  const blockRows = rows - (why ? 3 : 2)
   const fits = blockRows - 1
   // A block's text runs between the pane's padding, its accent bar and its own padding.
   const inner = width - 5
@@ -81,6 +85,12 @@ export async function renderPane($: EngineInterface, e: PaneRender) {
           <Text bold color={chip.color}>{chip.text}</Text>
         </Box>
       </Box>
+
+      {why ? (
+        <Box height={1}>
+          <Text wrap="truncate-end" bold color="warning">{`⏸ ${WAITING}: ${why}`}</Text>
+        </Box>
+      ) : null}
 
       {isIdle
         ? block(

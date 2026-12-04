@@ -385,8 +385,9 @@ test('stacks a card per PR and scrolls them inside their rows', async ($, on) =>
 })
 
 test('reads an answer of gh api -i', () => {
-  expect(parseHttp('HTTP/2.0 304 Not Modified\r\nETag: W/"abc"\r\nX-Other: 1\r\n\r\n')).toEqual({ status: 304, etag: 'W/"abc"', body: '' })
-  expect(parseHttp('HTTP/2.0 200 OK\nEtag: "e"\n\n{"a":1}')).toEqual({ status: 200, etag: '"e"', body: '{"a":1}' })
+  expect(parseHttp('HTTP/2.0 304 Not Modified\r\nETag: W/"abc"\r\nX-Other: 1\r\n\r\n')).toEqual({ status: 304, etag: 'W/"abc"', rate: null, body: '' })
+  expect(parseHttp('HTTP/2.0 200 OK\nEtag: "e"\n\n{"a":1}')).toEqual({ status: 200, etag: '"e"', rate: null, body: '{"a":1}' })
+  expect(parseHttp('HTTP/2.0 200 OK\nX-Ratelimit-Limit: 5000\nX-Ratelimit-Remaining: 412\n\n{}').rate).toEqual({ remaining: 412, limit: 5000 })
   expect(parseHttp('').status).toBe(0)
 })
 
@@ -501,4 +502,40 @@ test("watches the branch's open PR at session start, quietly when its CI was alr
   // Done before the session began: watched, but no pane pushed open and no notice.
   expect(opened).toBe(0)
   expect(toasts).toHaveLength(0)
+})
+
+test('refuses gh pr merge while the branch PR is not green, unless --auto, MERGE_GATE=off or no data', async ($, on) => {
+  const clock = mock.clock(on, { now: Date.parse('2026-10-09T10:00:00Z') })
+  const toasts: string[] = []
+  const ok = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }) as never
+  for (const event of ['command.register', 'ui.status'] as const) on(event, () => ({ value: undefined }) as never)
+  on('ui.toast', (_, e) => {
+    toasts.push((e as { text: string }).text)
+    return { value: undefined } as never
+  })
+  on('ui.open', () => ({ value: { isPlaced: true } }) as never)
+  on('ui.notify', () => ({ value: { isSent: true, channel: 'terminal_bell' } }) as never)
+  const gh = fakeGh({
+    pull: () => ({ title: 'Branch PR', isDraft: false, headRefName: 'feat' }),
+    checkRuns: () => checks(['pass', 'pending']),
+    other: argv => (argv[0] === 'git' ? { exitCode: 0, stdout: 'feat\n', stderr: '' } : argv[2] === 'view' && argv[3] === '--json' ? { exitCode: 0, stdout: JSON.stringify({ url: URL, state: 'OPEN' }), stderr: '' } : undefined),
+  })
+  on('process.run', (_, e) => (e.argv[0] === 'git' ? ok('feat\n') : gh.handler(_, e)))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: 'merged', stderr: '' }, text: 'merged' }) as never)
+
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await clock.advance(1000)
+  await clock.advance(1000)
+
+  const blocked = await $.tool.call({ tool: 'Bash', command: 'gh pr merge --squash' })
+  expect(blocked.deny).toContain('job-1 (● running)')
+  expect((await $.tool.call({ tool: 'Bash', command: 'gh pr merge 42' })).deny).toContain('#42 is not green')
+  for (const command of ['gh pr merge 42 --auto', 'MERGE_GATE=off gh pr merge 42', 'echo hi']) {
+    expect((await $.tool.call({ tool: 'Bash', command })).deny).toBeUndefined()
+  }
+  expect(toasts).toHaveLength(0)
+  // A PR gh-ci does not watch: allowed, and said so.
+  expect((await $.tool.call({ tool: 'Bash', command: 'gh pr merge 99' })).deny).toBeUndefined()
+  expect(toasts.some(t => t.includes('no CI data'))).toBe(true)
 })

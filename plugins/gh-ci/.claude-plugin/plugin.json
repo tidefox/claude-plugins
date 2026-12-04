@@ -1,8 +1,10 @@
 {
   "name": "gh-ci",
-  "version": "0.9.0",
-  "author": { "name": "tidefox" },
-  "description": "Watches CI on PRs Claude drafts or opens, and on the branch's PR: a live pane with per-check status, failed jobs' log tails, merge conflicts and unresolved review threads, the status line, and a notification when CI settles",
+  "version": "0.10.0",
+  "author": {
+    "name": "tidefox"
+  },
+  "description": "Watches CI on PRs Claude opens and on the branch's PR in a live pane, with failed-job log tails, conflicts and review threads; refuses gh pr merge until checks are green; polls less as a run ages and as the rate limit runs low",
   "types": "./types/index.d.ts",
   "userConfig": {
     "pollSeconds": {
@@ -15,7 +17,11 @@
       "type": "string",
       "title": "When CI settles",
       "description": "notify: toast and desktop notification. tell-claude: also leave Claude a note with the result. fix-failures: also start a turn asking Claude to fix failing checks",
-      "options": ["notify", "tell-claude", "fix-failures"],
+      "options": [
+        "notify",
+        "tell-claude",
+        "fix-failures"
+      ],
       "default": "notify"
     },
     "blockBackground": {
