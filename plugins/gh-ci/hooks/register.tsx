@@ -3,7 +3,7 @@ import type { EngineInterface, Register, UiScrollInput, UiScrollResult } from 'c
 
 import type { Check, CheckBucket, Phase, WatchedPr, WorkflowRun } from '../types'
 
-const PANE = 'ci-watch'
+const PANE = 'gh-ci'
 /** The dock width asked for beside a fullscreen transcript, as follow asks; the person's own drag wins. */
 const SIDEBAR_COLUMNS = 64
 const TICK_MS = 1000
@@ -11,12 +11,12 @@ const NO_CI_GRACE_MS = 5 * 60 * 1000
 const CONFIRM_MS = 10 * 1000
 const RERUN_HOLD_MS = 60 * 1000
 
-const prs = atom({ plugin: 'ci-watch', key: 'prs' } as const, [])
-const now = atom({ plugin: 'ci-watch', key: 'now' } as const, 0)
-const paneShown = atom({ plugin: 'ci-watch', key: 'paneShown' } as const, false)
-const pinned = atom({ plugin: 'ci-watch', key: 'pinned' } as const, null)
-const scroll = atom({ plugin: 'ci-watch', key: 'scroll' } as const, 0)
-const runs = atom({ plugin: 'ci-watch', key: 'runs' } as const, [])
+const prs = atom({ plugin: 'gh-ci', key: 'prs' } as const, [])
+const now = atom({ plugin: 'gh-ci', key: 'now' } as const, 0)
+const paneShown = atom({ plugin: 'gh-ci', key: 'paneShown' } as const, false)
+const pinned = atom({ plugin: 'gh-ci', key: 'pinned' } as const, null)
+const scroll = atom({ plugin: 'gh-ci', key: 'scroll' } as const, 0)
+const runs = atom({ plugin: 'gh-ci', key: 'runs' } as const, [])
 
 const PR_URL = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g
 const PR_REF = /([\w.-]+\/[\w.-]+)#(\d+)/
@@ -95,6 +95,42 @@ export function parseRuns(stdout: string): WorkflowRun[] {
     event: String(row.event ?? ''),
     startedAt: toTime(row.startedAt),
   }))
+}
+
+/** Lines of a failed job's log kept: its tail, where the error usually is. */
+export const LOG_LINES = 12
+const ANSI = /\x1b\[[0-9;]*m/g
+const STAMP = /^﻿?\d{4}-\d\d-\d\dT[\d:.]+Z ?/
+
+/** `gh run view --log-failed` (`job⇥step⇥stamp text` a line) as each job's last lines, by job name. */
+export function parseFailedLog(stdout: string): Record<string, string[]> {
+  const jobs: Record<string, string[]> = {}
+  for (const row of stdout.split('\n')) {
+    const [job, , ...rest] = row.split('\t')
+    if (!job || rest.length === 0) continue
+    const text = rest.join('\t').replace(STAMP, '').replace(ANSI, '').trimEnd()
+    if (text && !/^##\[(end)?group\]/.test(text)) (jobs[job] ??= []).push(text)
+  }
+  for (const job of Object.keys(jobs)) jobs[job] = jobs[job]!.slice(-LOG_LINES)
+  return jobs
+}
+
+const META_QUERY =
+  'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){title isDraft headRefName mergeable reviewThreads(first:100){nodes{isResolved}}}}}'
+
+/** The PR's title, draft state and branch, whether it conflicts, and its unresolved review threads, from `META_QUERY`. */
+export function parseMeta(stdout: string): Partial<WatchedPr> | null {
+  const pr = (JSON.parse(stdout) as { data?: { repository?: { pullRequest?: Record<string, unknown> | null } } }).data?.repository?.pullRequest
+  if (!pr) return null
+  // shortcut: only the first 100 threads are counted; page through reviewThreads if a PR ever has more.
+  const threads = ((pr.reviewThreads as { nodes?: { isResolved?: boolean }[] } | undefined)?.nodes ?? []).filter(n => n?.isResolved === false)
+  return {
+    title: String(pr.title ?? ''),
+    isDraft: pr.isDraft === true,
+    branch: String(pr.headRefName ?? ''),
+    conflict: pr.mergeable === 'CONFLICTING',
+    openThreads: threads.length,
+  }
 }
 
 export function phaseOf(checks: Check[]): Phase {
@@ -308,7 +344,7 @@ async function openPane($: EngineInterface) {
   await update($, paneShown, () => opened.isPlaced)
 }
 
-async function watch($: EngineInterface, found: { url: string; repo: string; number: number }, isReady = false) {
+async function watch($: EngineInterface, found: { url: string; repo: string; number: number }, isReady = false, isQuiet = false) {
   const t = await $.clock.now()
   const list = await read($, prs)
   const known = list.find(pr => pr.url === found.url)
@@ -331,10 +367,20 @@ async function watch($: EngineInterface, found: { url: string; repo: string; num
       error: null,
       settleKey: null,
       rerunAt: null,
+      isQuiet,
     }
     await update($, prs, all => [pr, ...all.filter(p => p.url !== found.url)].slice(0, 8))
   }
-  void openPane($)
+  if (!isQuiet) void openPane($)
+}
+
+/** The current branch's open PR, watched quietly when a session starts. */
+async function watchBranchPr($: EngineInterface) {
+  const res = await $.process.run(['gh', 'pr', 'view', '--json', 'url,state'])
+  if (res.exitCode !== 0) return
+  const { url, state } = JSON.parse(res.stdout) as { url?: unknown; state?: unknown }
+  const found = state === 'OPEN' && typeof url === 'string' ? findPr(url) : null
+  if (found && !(await read($, prs)).some(pr => pr.url === found.url)) await watch($, found, false, true)
 }
 
 async function announce($: EngineInterface, pr: WatchedPr) {
@@ -349,8 +395,13 @@ async function announce($: EngineInterface, pr: WatchedPr) {
   void $.ui.notify(text, { title: pr.title ? `CI · ${pr.title}` : 'CI' })
 
   if (onFinish === 'notify' || pr.phase === 'no-ci') return
-  const detail = failed.map(c => `- ${c.workflow ? `${c.workflow} / ` : ''}${c.name}: ${c.link}`).join('\n')
-  const note = `[ci-watch] ${text}\nPR: ${pr.url}${detail ? `\nFailing checks:\n${detail}` : ''}`
+  const detail = failed
+    .map(c => [`- ${c.workflow ? `${c.workflow} / ` : ''}${c.name}: ${c.link}`, ...(pr.logs?.[c.name] ?? []).map(line => `    ${line}`)].join('\n'))
+    .join('\n')
+  const blockers = [pr.conflict ? 'It conflicts with its base branch.' : '', pr.openThreads ? `${pr.openThreads} review thread${pr.openThreads > 1 ? 's are' : ' is'} unresolved.` : '']
+    .filter(Boolean)
+    .join(' ')
+  const note = `[gh-ci] ${text}\nPR: ${pr.url}${detail ? `\nFailing checks:\n${detail}` : ''}${blockers ? `\n${blockers}` : ''}`
   if (onFinish === 'fix-failures' && pr.phase === 'failed') {
     await $.prompt.submit({
       text: `${note}\n\nInvestigate the failing CI checks on this PR (gh run view --log-failed), fix them, and push.`,
@@ -367,13 +418,7 @@ async function poll($: EngineInterface, pr: WatchedPr) {
     const t = await $.clock.now()
     await patch($, pr.url, { polledAt: t })
 
-    if (pr.title === '') {
-      const view = await $.process.run(['gh', 'pr', 'view', pr.url, '--json', 'title,isDraft,headRefName'])
-      if (view.exitCode === 0) {
-        const meta = JSON.parse(view.stdout) as { title?: string; isDraft?: boolean; headRefName?: string }
-        await patch($, pr.url, { title: meta.title ?? '', isDraft: meta.isDraft === true, branch: meta.headRefName ?? '' })
-      }
-    }
+    await pollMeta($, pr)
 
     // gh exits 8 while checks are pending and 1 when one failed: the JSON is on stdout either way.
     const run = await $.process.run([
@@ -399,16 +444,18 @@ async function poll($: EngineInterface, pr: WatchedPr) {
         next = { ...next, phase: 'running', settleKey: isHeld ? null : key, polledAt: t - pollMs + CONFIRM_MS }
       }
     } else if (next.phase === 'running') {
-      next = { ...next, settleKey: null, rerunAt: null }
+      // Seen running: a quietly watched PR announces when it settles, like any other.
+      next = { ...next, settleKey: null, rerunAt: null, isQuiet: false }
     }
 
     const isDone = next.phase === 'passed' || next.phase === 'failed' || next.phase === 'no-ci'
     if (isDone) next.finishedAt = t
+    if (next.phase === 'failed') next.logs = await readFailedLogs($, { ...pr, ...next }).catch(() => ({}))
     await patch($, pr.url, next)
     if (isDone) {
       const settled = (await read($, prs)).find(p => p.url === pr.url)
       // A failed notice must never reopen a settled PR, or it would announce on every poll.
-      if (settled) await announce($, settled).catch(() => undefined)
+      if (settled && !settled.isQuiet) await announce($, settled).catch(() => undefined)
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
@@ -416,6 +463,38 @@ async function poll($: EngineInterface, pr: WatchedPr) {
   } finally {
     inFlight.delete(pr.url)
   }
+}
+
+/** When each PR's title, conflicts and review threads were last asked for. */
+const metaAt = new Map<string, number>()
+
+async function pollMeta($: EngineInterface, pr: WatchedPr) {
+  metaAt.set(pr.url, await $.clock.now())
+  const [owner = '', name = ''] = pr.repo.split('/')
+  // -f keeps owner and name strings: -F would read a repo named 123 as a number.
+  const res = await $.process.run(['gh', 'api', 'graphql', '-f', `query=${META_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${pr.number}`])
+  const meta = res.exitCode === 0 ? parseMeta(res.stdout) : null
+  if (meta) await patch($, pr.url, meta)
+}
+
+/** The run ids behind a PR's failed GitHub Actions checks. */
+function failedRunIds(pr: WatchedPr): string[] {
+  const ids = new Set<string>()
+  for (const c of pr.checks) {
+    const id = /\/actions\/runs\/(\d+)/.exec(c.link)?.[1]
+    if (id && (c.bucket === 'fail' || c.bucket === 'cancel')) ids.add(id)
+  }
+  return [...ids]
+}
+
+/** Each failed check's log tail: `gh run view --log-failed` for every failed run, matched to checks by job name. */
+async function readFailedLogs($: EngineInterface, pr: WatchedPr): Promise<Record<string, string[]>> {
+  const logs: Record<string, string[]> = {}
+  for (const id of failedRunIds(pr)) {
+    const res = await $.process.run(['gh', 'run', 'view', id, '--log-failed', '-R', pr.repo])
+    if (res.exitCode === 0) Object.assign(logs, parseFailedLog(res.stdout))
+  }
+  return logs
 }
 
 let runsAt = 0
@@ -455,18 +534,17 @@ async function tick($: EngineInterface) {
   // A pass keeps the edge strip lit a while: keep redrawing until it goes out.
   const isFading = list.some(pr => pr.phase === 'passed' && pr.finishedAt !== null && t - pr.finishedAt < STRIP_FADE_MS + TICK_MS)
   if (list.some(isActive) || isFading) await update($, now, () => t)
+  const isShown = await read($, paneShown)
   for (const pr of list) {
     if (isActive(pr) && (pr.polledAt === null || t - pr.polledAt >= every)) void poll($, pr)
+    // A settled PR can still gain a conflict or a review thread: asked less often, and only while the pane shows it.
+    else if (!isActive(pr) && isShown && t - (metaAt.get(pr.url) ?? 0) >= every * UNFOCUSED_SLOWDOWN) void pollMeta($, pr).catch(() => undefined)
   }
 }
 
 async function rerunFailed($: EngineInterface, pr: WatchedPr) {
-  const runs = new Set<string>()
-  for (const c of pr.checks) {
-    const id = /\/actions\/runs\/(\d+)/.exec(c.link)?.[1]
-    if (id && (c.bucket === 'fail' || c.bucket === 'cancel')) runs.add(id)
-  }
-  if (runs.size === 0) {
+  const runs = failedRunIds(pr)
+  if (runs.length === 0) {
     $.ui.toast('No failed GitHub Actions runs to re-run')
     return
   }
@@ -477,9 +555,9 @@ async function rerunFailed($: EngineInterface, pr: WatchedPr) {
       return
     }
   }
-  $.ui.toast(`Re-running ${runs.size} failed workflow run${runs.size > 1 ? 's' : ''} on #${pr.number}`)
+  $.ui.toast(`Re-running ${runs.length} failed workflow run${runs.length > 1 ? 's' : ''} on #${pr.number}`)
   const t = await $.clock.now()
-  await patch($, pr.url, { phase: 'running', finishedAt: null, settleKey: null, rerunAt: t, polledAt: t - pollMs + 5000 })
+  await patch($, pr.url, { phase: 'running', finishedAt: null, settleKey: null, rerunAt: t, polledAt: t - pollMs + 5000, logs: {} })
 }
 
 export const register: Register = (on, options) => {
@@ -490,23 +568,24 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     await $.command.register({
-      name: 'ci',
+      name: 'gh-ci',
       description: 'CI watcher: open the pane, or watch <PR url|owner/repo#N>, clear, stop',
       argumentHint: '[watch <pr> | clear | stop]',
       immediate: true,
     })
     $.clock.every(TICK_MS, () => void tick($))
     if ((await read($, prs)).length > 0) void openPane($)
+    void watchBranchPr($).catch(() => undefined)
 
     return next(e)
   })
 
-  on('command.run', { command: 'ci' }, async ($, e) => {
+  on('command.run', { command: 'gh-ci' }, async ($, e) => {
     const [verb = '', ...rest] = e.args.trim().split(/\s+/)
     if (verb === 'watch') {
       const arg = rest.join(' ')
       const found = findPr(arg)
-      if (!found) return { text: 'Usage: /ci watch <https://github.com/owner/repo/pull/N | owner/repo#N>' }
+      if (!found) return { text: 'Usage: /gh-ci watch <https://github.com/owner/repo/pull/N | owner/repo#N>' }
       await watch($, found)
       return { text: `Watching CI on ${found.repo}#${found.number}` }
     }
@@ -732,6 +811,15 @@ export const register: Register = (on, options) => {
             </Box>
           </Box>,
           <Text color="subtle" wrap="truncate-end">{isDesktop ? <Link href={pr.url}>{pr.url}</Link> : pr.url}</Text>,
+          ...(pr.conflict || pr.openThreads
+            ? [
+                <Text wrap="truncate-end">
+                  {pr.conflict ? <Text bold color="error">⚠ merge conflict</Text> : ''}
+                  {pr.conflict && pr.openThreads ? <Text dimColor> · </Text> : ''}
+                  {pr.openThreads ? <Text color="warning">{`◆ ${pr.openThreads} unresolved thread${pr.openThreads > 1 ? 's' : ''}`}</Text> : ''}
+                </Text>,
+              ]
+            : []),
           <Box flexDirection="row" height={1}>
             <Box flexGrow={1} flexShrink={1} overflow="hidden">
               {bar(pr, Math.max(4, inner - tallyWidth(pr) - 1))}
@@ -742,7 +830,11 @@ export const register: Register = (on, options) => {
             </Box>
           </Box>,
         ...notes,
-        ...lines.map(checkRow),
+        // A failed check's log tail under it, cut to the row (a minified line can run to megabytes).
+        ...lines.flatMap((line, i) => [
+          checkRow(line, i),
+          ...('check' in line ? (pr.logs?.[line.check.name] ?? []) : []).map(log => <Text color="subtle">{`  ${clip(log.slice(0, 500), inner - 2)}`}</Text>),
+        ]),
       ].map((node, i) => ({ key: `${pr.url}:${i}`, accent, node }))
     }
 
@@ -753,7 +845,7 @@ export const register: Register = (on, options) => {
         layout.cardRows,
         <Box flexDirection="column">
           <Text bold color="claude">◉ No pull requests watched yet.</Text>
-          <Text dimColor wrap="wrap">They show up here when Claude runs gh pr create or gh pr ready, or with /ci watch owner/repo#123.</Text>
+          <Text dimColor wrap="wrap">They show up here when Claude runs gh pr create or gh pr ready, or with /gh-ci watch owner/repo#123.</Text>
           <Box marginTop={1} flexDirection="row" gap={1}>
             {(['running', 'passed', 'failed'] as const).map(phase => (
               <Text key={`k:${phase}`} bold color="inverseText" backgroundColor={BADGE[phase].color}>{` ${BADGE[phase].label} `}</Text>
@@ -953,7 +1045,7 @@ export const register: Register = (on, options) => {
 
   // Beside the prompt, in the fullscreen layout: the same few cells, drawn by a Client that also reports the window's focus.
   on('ui.render', { component: 'BesidePrompt' }, async ($, e, next) => {
-    if (e.plugin !== 'ci-watch' || (e.surface !== 'terminal' && e.surface !== 'desktop')) return next(e)
+    if (e.plugin !== 'gh-ci' || (e.surface !== 'terminal' && e.surface !== 'desktop')) return next(e)
     const list = await read($, prs)
     await read($, now)
     const pr = list.find(isActive) ?? list[0]
@@ -972,7 +1064,7 @@ export const register: Register = (on, options) => {
   // Down the left edge behind the fullscreen transcript (the right is where panes dock): amber filling
   // bottom-up as checks finish, red on a failure, green for a while after a pass.
   on('ui.render', { component: 'Underlay' }, async ($, e, next) => {
-    if (e.plugin !== 'ci-watch' || e.surface !== 'terminal') return next(e)
+    if (e.plugin !== 'gh-ci' || e.surface !== 'terminal') return next(e)
     const list = await read($, prs)
     const t = Math.max(await read($, now), await $.clock.now())
     const pr = list.find(isActive) ?? list[0]

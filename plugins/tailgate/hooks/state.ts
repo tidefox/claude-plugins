@@ -1,6 +1,6 @@
 import type { ActivityKind } from '../types'
 
-export const PANE = 'follow'
+export const PANE = 'tailgate'
 /** The dock width asked for beside a fullscreen transcript; the person's own drag wins. */
 export const SIDEBAR_COLUMNS = 64
 /** Docking is the surface's call: only the fullscreen layout from this width docks a pane. */
@@ -21,6 +21,8 @@ export const ACTION = 17
 export const MAX_FILE_CHARS = 4_000_000
 export const TRAIL_ROWS = 6
 export const FILE_ROWS = 6
+/** Rows the Tasks block always shows: crons, wakeups, background shells, monitors, subagents at work. */
+export const TASK_ROWS = 3
 /** Rows a wheel tick or j/k moves the code window. */
 export const SCROLL_STEP = 3
 

@@ -9,14 +9,19 @@ import { clip, shortenPath } from './layout'
 import { renderPane, scrollPane } from './pane'
 import { pathRuns } from './paths'
 import { BADGE, DOCK_MIN_COLUMNS, LINGER_MS, OUTPUT_LINES, PANE, SIDEBAR_COLUMNS, env, settings } from './state'
+import { apply, endedIn, isAlive, noteTask } from './tasks'
 import { clean, splitLines } from './text'
 
 // The engine reads a file's state by scanning it, so each file that reads or writes these declares them itself.
-const activities = atom({ plugin: 'follow', key: 'activities' } as const, [])
-const pinned = atom({ plugin: 'follow', key: 'pinned' } as const, null)
-const scroll = atom({ plugin: 'follow', key: 'scroll' } as const, null)
+const activities = atom({ plugin: 'tailgate', key: 'activities' } as const, [])
+const pinned = atom({ plugin: 'tailgate', key: 'pinned' } as const, null)
+const scroll = atom({ plugin: 'tailgate', key: 'scroll' } as const, null)
 /** How far the person scrolled the Files and Trail lists, in rows from the newest. */
-const lists = atom({ plugin: 'follow', key: 'lists' } as const, { files: 0, trail: 0 })
+const lists = atom({ plugin: 'tailgate', key: 'lists' } as const, { files: 0, trail: 0 })
+/** Background work: a /clear leaves it be, since it goes on running. */
+const tasks = atom({ plugin: 'tailgate', key: 'tasks' } as const, [])
+/** How often the countdowns redraw, and run-out tasks drop, while any task is listed. */
+const TASK_TICK_MS = 15_000
 
 async function reset($: EngineInterface) {
   await update($, activities, () => [])
@@ -37,12 +42,19 @@ export const register: Register = (on, options) => {
     env.root = await $.session.root().catch(() => $.session.cwd())
     env.home = (await $.env.get('HOME').catch(() => undefined)) ?? ''
     await $.command.register({
-      name: 'follow',
+      name: 'tailgate',
       description: 'Follow the agent: open the live file pane, or `live`, `clear`',
       argumentHint: '[live | clear]',
       immediate: true,
     })
     void openPane($)
+    $.clock.every(TASK_TICK_MS, async () => {
+      const list = await read($, tasks)
+      if (list.length === 0) return
+      const t = await $.clock.now()
+      if (list.some(x => !isAlive(x, t))) await apply($, undefined, [])
+      else $.ui.invalidate('ui.render')
+    })
 
     return next(e)
   })
@@ -63,7 +75,7 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  on('command.run', { command: 'follow' }, async ($, e) => {
+  on('command.run', { command: 'tailgate' }, async ($, e) => {
     const verb = e.args.trim()
     if (verb === 'clear') {
       await reset($)
@@ -124,6 +136,7 @@ export const register: Register = (on, options) => {
     type After = Awaited<ReturnType<NonNullable<Plan['after']>>>
     const { more = [], ...extra }: After = p.after && !isError ? await p.after(ran).catch(() => ({})) : {}
     await settle(extra, isError ? 'error' : 'done')
+    await noteTask($, String(e.tool), e as unknown as Record<string, unknown>, ran).catch(() => {})
     if (more.length > 0) {
       const also = more.map((m, i): Activity => ({ ...activity, ...m, id: `${activity.id}#${i + 1}`, phase: 'done' }))
       const keep = await read($, pinned)
@@ -135,6 +148,15 @@ export const register: Register = (on, options) => {
 
     return ran
   }).catch(($, e, next) => next(e))
+
+  // A task's notification says it ended: off the list.
+  on('prompt.submit', async ($, e, next) => {
+    if (e.origin.kind === 'task-notification') {
+      const ids = endedIn(e.text)
+      if (ids.length > 0) await apply($, undefined, ids).catch(() => {})
+    }
+    return next(e)
+  })
 
   // Paths the agent touched are underlined in the draft, in the color of what it did to them.
   on('prompt.edit', async ($, e, next) => {
@@ -194,7 +216,8 @@ export const register: Register = (on, options) => {
     const doing = a && (isRunning || t - a.at <= LINGER_MS) ? a : null
     // Subagents at work, by type: `2 agents Explore + general-purpose`, like the model and effort chip.
     const working = (await $.agent.list().catch(() => [])).filter(g => g.status === 'running')
-    if (!doing && working.length === 0 && e.props.modes.length === 0) return next(e)
+    const waiting = (await read($, tasks)).filter(x => isAlive(x, t)).length
+    if (!doing && working.length === 0 && waiting === 0 && e.props.modes.length === 0) return next(e)
     const { Box, Text } = $.ui.resolve(e)
     const types = [...new Set(working.map(g => g.type))]
     const what = !doing ? '' : doing.path === null ? footerWhat(doing.label) : `${shortenPath(shortPath(doing), 28)}${doing.line ? `:${doing.line}` : ''}`
@@ -202,7 +225,7 @@ export const register: Register = (on, options) => {
     // Two rows, right-aligned: the labels (CI, subagents) over what the agent is doing.
     return (
       <Box flexDirection="column" flexGrow={1} alignItems="flex-end">
-        {modes || working.length > 0 ? (
+        {modes || working.length > 0 || waiting > 0 ? (
           <Box flexDirection="row" gap={1} justifyContent="flex-end">
             {modes ? <Text dimColor>{modes}</Text> : ''}
             {working.length > 0 ? (
@@ -213,6 +236,7 @@ export const register: Register = (on, options) => {
             ) : (
               ''
             )}
+            {waiting > 0 ? <Text bold color="suggestion">{`${waiting} ${waiting === 1 ? 'task' : 'tasks'}`}</Text> : ''}
           </Box>
         ) : (
           <Text> </Text>

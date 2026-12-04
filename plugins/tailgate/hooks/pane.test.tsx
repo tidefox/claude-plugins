@@ -18,7 +18,7 @@ async function diffLines(ui: Mounted): Promise<string> {
     .join('\n')
 }
 
-const props = (bodyRows = 40) => ({
+const props = (bodyRows = 45) => ({
   title: 'Follow',
   isFocused: false,
   bodyColumns: 60,
@@ -52,7 +52,7 @@ test('follows a read, an edit and a scratchpad write into the pane', async ($, o
   })
 
   for (const surface of ['terminal', 'desktop'] as const) {
-    const ui = await $.ui.mount({ plugin: 'follow', surface, component: 'Pane', requestId: 'follow', props: props() })
+    const ui = await $.ui.mount({ plugin: 'tailgate', surface, component: 'Pane', requestId: 'tailgate', props: props() })
     expect(await ui.find({ type: 'Text', text: /Nothing yet/ })).toBeDefined()
     // The whole layout draws before anything happens, blank.
     expect(await ui.find({ type: 'Text', text: /○ IDLE/ })).toBeDefined()
@@ -64,7 +64,7 @@ test('follows a read, an edit and a scratchpad write into the pane', async ($, o
   await $.tool.call({ tool: 'Read', file_path: FILE, offset: 10, limit: 5 })
 
   for (const surface of ['terminal', 'desktop'] as const) {
-    const ui = await $.ui.mount({ plugin: 'follow', surface, component: 'Pane', requestId: 'follow', props: props() })
+    const ui = await $.ui.mount({ plugin: 'tailgate', surface, component: 'Pane', requestId: 'tailgate', props: props() })
     await ui.drawn()
     expect(await ui.find({ type: 'Text', text: /^Read$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /main\.ts:10-14/ })).toBeDefined()
@@ -83,7 +83,7 @@ test('follows a read, an edit and a scratchpad write into the pane', async ($, o
   await $.tool.call({ tool: 'Edit', file_path: FILE, old_string: 'const line20 = 20', new_string: 'const line20 = 2000\nconst extra = 1' })
 
   for (const surface of ['terminal', 'desktop'] as const) {
-    const ui = await $.ui.mount({ plugin: 'follow', surface, component: 'Pane', requestId: 'follow', props: props() })
+    const ui = await $.ui.mount({ plugin: 'tailgate', surface, component: 'Pane', requestId: 'tailgate', props: props() })
     await ui.drawn()
     expect(await ui.find({ type: 'Text', text: /^Edit$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /main\.ts:20/ })).toBeDefined()
@@ -101,7 +101,7 @@ test('follows a read, an edit and a scratchpad write into the pane', async ($, o
   await $.tool.call({ tool: 'Write', file_path: SCRATCH, content: '# plan\n- one\n' })
 
   for (const surface of ['terminal', 'desktop'] as const) {
-    const ui = await $.ui.mount({ plugin: 'follow', surface, component: 'Pane', requestId: 'follow', props: props() })
+    const ui = await $.ui.mount({ plugin: 'tailgate', surface, component: 'Pane', requestId: 'tailgate', props: props() })
     await ui.drawn()
     expect(await ui.find({ type: 'Text', text: /^Write$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /scratch/ })).toBeDefined()
@@ -166,7 +166,7 @@ test('follows a cd, trusts the tool over its snapshot, and starts over on /clear
   })
 
   const mount = (surface: 'terminal' | 'desktop') =>
-    $.ui.mount({ plugin: 'follow', surface, component: 'Pane', requestId: 'follow', props: props() })
+    $.ui.mount({ plugin: 'tailgate', surface, component: 'Pane', requestId: 'tailgate', props: props() })
 
   await $.tool.call({ tool: 'Bash', command: 'cd src/deep && sed -n 4,6p util.ts' })
   for (const surface of ['terminal', 'desktop'] as const) {
@@ -244,7 +244,7 @@ test('shows what a script changed as edits, one per file', async ($, on) => {
   })
 
   for (const surface of ['terminal', 'desktop'] as const) {
-    const ui = await $.ui.mount({ plugin: 'follow', surface, component: 'Pane', requestId: 'follow', props: props() })
+    const ui = await $.ui.mount({ plugin: 'tailgate', surface, component: 'Pane', requestId: 'tailgate', props: props() })
     await ui.drawn()
     expect(await ui.find({ type: 'Text', text: /^Edit$/ })).toBeDefined()
     const source = await diffLines(ui)
@@ -273,7 +273,7 @@ test('keeps a narrow pane inside its cells: whole kind, short path, wrapped code
 
   await $.tool.call({ tool: 'Read', file_path: DEEP })
 
-  const ui = await $.ui.mount({ plugin: 'follow', surface: 'terminal', component: 'Pane', requestId: 'follow', props: { ...props(), bodyColumns: 40 } })
+  const ui = await $.ui.mount({ plugin: 'tailgate', surface: 'terminal', component: 'Pane', requestId: 'tailgate', props: { ...props(), bodyColumns: 40 } })
   await ui.drawn()
   // The kind keeps its cells; the path gives way from the middle, its file name kept.
   expect(await ui.find({ type: 'Text', text: 'Read' })).toBeDefined()
@@ -322,7 +322,7 @@ test('shows what a command printed in the code window', async ($, on) => {
 
   await $.tool.call({ tool: 'Bash', command: 'git status' })
 
-  const ui = await $.ui.mount({ plugin: 'follow', surface: 'terminal', component: 'Pane', requestId: 'follow', props: props() })
+  const ui = await $.ui.mount({ plugin: 'tailgate', surface: 'terminal', component: 'Pane', requestId: 'tailgate', props: props() })
   await ui.drawn()
   expect(await ui.find({ type: 'Text', text: /On branch main/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /git status/ })).toBeDefined()
@@ -346,7 +346,7 @@ test("follows a subagent's move too, and names the agent it shows", async ($, on
       ? ({ value: { value: [read('t2', 'a1', '/work/app/src/parse.ts', 2), read('t1', null, FILE, 1)], version: 1 } }) as never
       : next(e),
   )
-  const ui = await $.ui.mount({ plugin: 'follow', surface: 'terminal', component: 'Pane', requestId: 'follow', props: props() })
+  const ui = await $.ui.mount({ plugin: 'tailgate', surface: 'terminal', component: 'Pane', requestId: 'tailgate', props: props() })
   expect(await ui.find({ type: 'Text', text: /Explore: find the parser · haiku-5-5 · \$0\.04/ })).toBeDefined()
   // Pinned to the main agent's read: the header says so, and the subagent's row is marked.
   await ui.press({ key: 'trail:t1' })
@@ -368,7 +368,7 @@ test("shows a subagent's report in the trail, and hands the report on unchanged"
   expect(result).toEqual({ text })
   await $.agent.report({ agentId: 'a2', subagentType: 'Plan', provider: { kind: 'core' }, status: 'stopped', text: '' } as never)
 
-  const ui = await $.ui.mount({ plugin: 'follow', surface: 'terminal', component: 'Pane', requestId: 'follow', props: props() })
+  const ui = await $.ui.mount({ plugin: 'tailgate', surface: 'terminal', component: 'Pane', requestId: 'tailgate', props: props() })
   await ui.drawn()
   expect(await ui.find({ type: 'Button', key: 'trail:report:a1' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /Plan: stopped/ })).toBeDefined()
@@ -417,7 +417,7 @@ test('shows the whole file against the last commit on g, or says why it cannot',
   })
 
   await $.tool.call({ tool: 'Read', file_path: FILE })
-  const ui = await $.ui.mount({ plugin: 'follow', surface: 'terminal', component: 'Pane', requestId: 'follow', props: props() })
+  const ui = await $.ui.mount({ plugin: 'tailgate', surface: 'terminal', component: 'Pane', requestId: 'tailgate', props: props() })
   await ui.drawn()
   expect(asked).toHaveLength(0)
   await ui.press({ key: 'git' })
@@ -437,4 +437,74 @@ test('shows the whole file against the last commit on g, or says why it cannot',
   await ui.press({ key: 'git' })
   expect(await ui.find({ type: 'Text', text: /^lines 1–3 of 3/ })).toBeDefined()
   await ui.unmount()
+})
+
+test('lists crons, a loop wakeup, background shells and monitors in Tasks until each ends', async ($, on) => {
+  const clock = mock.clock(on, { now: Date.parse('2026-10-20T10:00:00Z') })
+  const now = Date.parse('2026-10-20T10:00:00Z')
+  on('session.cwd', () => ({ value: '/work/app' }) as never)
+  on('command.register', () => ({ value: undefined }) as never)
+  on('ui.open', () => ({ value: { isPlaced: true } }) as never)
+  on('ui.status', () => ({ value: undefined }) as never)
+  on('tool.call', (_, e) => {
+    const result: Record<string, unknown> =
+      e.tool === 'CronCreate'
+        ? { id: 'c1', humanSchedule: 'every 5 minutes', recurring: true, nextFireAt: now + 4 * 60_000 }
+        : e.tool === 'ScheduleWakeup'
+          ? { scheduledFor: now + 20 * 60_000, clampedDelaySeconds: 1200, wasClamped: false }
+          : e.tool === 'Bash'
+            ? { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'b1' }
+            : e.tool === 'Monitor'
+              ? { taskId: 'm1', timeoutMs: 120_000 }
+              : e.tool === 'TaskStop'
+                ? { message: 'stopped', task_id: 'b2', task_type: 'shell' }
+                : { id: 'c1' }
+    return { result: result as never, text: 'ok' }
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.root', () => ({ value: '/work/app' }) as never)
+  on('env.get', () => ({ value: '/home/me' }) as never)
+  on('prompt.submit', (_, e) => ({ text: e.text }) as never)
+  await $.session.start({ cwd: '/work/app', surface: 'terminal', isInteractive: true })
+
+  await $.tool.call({ tool: 'CronCreate', cron: '*/5 * * * *', prompt: 'check the deploy' })
+  await $.tool.call({ tool: 'ScheduleWakeup', delaySeconds: 1200, reason: 'watching CI run', prompt: '/loop babysit' })
+  await $.tool.call({ tool: 'Bash', command: 'npm run dev', description: 'Start the dev server', run_in_background: true })
+  await $.tool.call({ tool: 'Monitor', description: 'errors in the dev log', timeout_ms: 120_000, command: 'tail -f dev.log' })
+
+  const texts = async () => {
+    const ui = await $.ui.mount({ plugin: 'tailgate', surface: 'terminal', component: 'Pane', requestId: 'tailgate', props: { ...props(), bodyColumns: 80 } })
+    const all = (await ui.findAll({ type: 'Text' })).map(t => (t as unknown as { text: string }).text).join('\n')
+    await ui.unmount()
+    return all
+  }
+  let shown = await texts()
+  expect(shown).toContain('3 of 4')
+  expect(shown).toMatch(/watch .*errors in the dev log/)
+  expect(shown).toMatch(/shell .*Start the dev server/)
+  expect(shown).toMatch(/loop .*watching CI run/)
+  expect(shown).toContain('in 20m')
+
+  // The shell's notification ends it; a monitor's event (no final status) does not end the monitor.
+  await $.prompt.submit({
+    text: '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>done</summary>\n</task-notification>\n<task-notification>\n<task-id>m1</task-id>\n<event>ERROR boom</event>\n</task-notification>',
+    origin: { kind: 'task-notification' },
+  } as never).catch(() => {})
+  shown = await texts()
+  expect(shown).not.toContain('Start the dev server')
+  expect(shown).toContain('errors in the dev log')
+  expect(shown).toMatch(/cron .*every 5 minutes · check the deploy/)
+
+  // Past its first fire a recurring cron's time column goes blank, never a lasting `due`.
+  await clock.advance(300_000)
+  shown = await texts()
+  expect(shown).not.toMatch(/\bdue\b/)
+
+  // The monitor runs out at its deadline; the cron goes when deleted.
+  await clock.advance(121_000)
+  await $.tool.call({ tool: 'CronDelete', id: 'c1' })
+  shown = await texts()
+  expect(shown).not.toContain('errors in the dev log')
+  expect(shown).not.toContain('check the deploy')
+  expect(shown).toMatch(/loop .*watching CI run/)
 })

@@ -8,13 +8,14 @@
   },
   "plugins": [
     {
-      "name": "ci-watch",
-      "source": "./plugins/ci-watch",
-      "description": "Watches CI on pull requests the agent drafts or opens, in a live pane, the status line and a notification when it settles",
-      "version": "0.6.1",
+      "name": "gh-ci",
+      "source": "./plugins/gh-ci",
+      "description": "Watches CI on PRs Claude drafts or opens, and on the branch's PR: a live pane with per-check status, failed jobs' log tails, merge conflicts and unresolved review threads, the status line, and a notification when CI settles",
+      "version": "0.7.0",
       "category": "productivity",
       "keywords": [
         "ci",
+        "gh-ci",
         "github",
         "pull-request",
         "gh",
@@ -22,17 +23,20 @@
       ]
     },
     {
-      "name": "follow",
-      "source": "./plugins/follow",
-      "description": "Follow the agent: a live sidebar showing the file and lines it is reading, editing or writing right now, like Zed's follow mode",
-      "version": "0.8.1",
+      "name": "tailgate",
+      "source": "./plugins/tailgate",
+      "description": "Follow the agent: a live sidebar showing the file and lines it is reading, editing or writing right now, like Zed's follow mode, and the crons, loops, background shells and monitors it left running",
+      "version": "0.9.0",
       "category": "productivity",
       "keywords": [
         "follow",
+        "tailgate",
         "tui",
         "pane",
         "editor",
-        "nvim"
+        "nvim",
+        "tasks",
+        "cron"
       ]
     }
   ]

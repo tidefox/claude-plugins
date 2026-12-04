@@ -1,9 +1,13 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { STRIP_FADE_MS, UNFOCUSED_SLOWDOWN, checkLines, ciState, findPr, focusOf, paneLayout, parseChecks, parseRuns, phaseOf, stripOf, wrapCells } from './register'
+import { LOG_LINES, STRIP_FADE_MS, parseFailedLog, parseMeta, UNFOCUSED_SLOWDOWN, checkLines, ciState, findPr, focusOf, paneLayout, parseChecks, parseRuns, phaseOf, stripOf, wrapCells } from './register'
 import type { WatchedPr } from '../types'
 
 const URL = 'https://github.com/acme/app/pull/42'
+
+/** The graphql answer `gh api graphql` gives for the PR's title, draft state, branch, conflicts and threads. */
+const meta = (pr: { title: string; isDraft: boolean; headRefName: string; mergeable?: string; threads?: boolean[] }) =>
+  JSON.stringify({ data: { repository: { pullRequest: { ...pr, mergeable: pr.mergeable ?? 'MERGEABLE', reviewThreads: { nodes: (pr.threads ?? []).map(isResolved => ({ isResolved })) } } } } })
 
 const checks = (buckets: string[]) =>
   JSON.stringify(
@@ -68,10 +72,10 @@ test('draws the whole layout blank before any PR is watched', async ($, on) => {
   on('config.list', () => ({ value: [{ key: 'theme', value: 'dark' }] }) as never)
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({
-      plugin: 'ci-watch',
+      plugin: 'gh-ci',
       surface,
       component: 'Pane',
-      requestId: 'ci-watch',
+      requestId: 'gh-ci',
       props: { title: 'CI', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} } as never,
     })
     expect(await ui.find({ type: 'Text', text: /○ IDLE/ })).toBeDefined()
@@ -90,8 +94,8 @@ test('keeps a narrow pane inside its cells: whole badge, tally and times, long n
   on('ui.notify', () => ({ value: { isSent: true, channel: 'terminal_bell' } }) as never)
   const long = 'x'.repeat(100)
   on('process.run', (_, e) =>
-    e.argv[2] === 'view'
-      ? ok(JSON.stringify({ title: `Retry ${long}`, isDraft: true, headRefName: `feat/${long}` }))
+    e.argv[1] === 'api'
+      ? ok(meta({ title: `Retry ${long}`, isDraft: true, headRefName: `feat/${long}` }))
       : ok(
           JSON.stringify(
             ['pass', 'fail'].map((bucket, i) => ({
@@ -116,10 +120,10 @@ test('keeps a narrow pane inside its cells: whole badge, tally and times, long n
 
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({
-      plugin: 'ci-watch',
+      plugin: 'gh-ci',
       surface,
       component: 'Pane',
-      requestId: 'ci-watch',
+      requestId: 'gh-ci',
       props: { title: 'CI', isFocused: false, bodyColumns: 30, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} } as never,
     })
     await ui.drawn()
@@ -169,8 +173,9 @@ test('watches a PR the agent opens until CI settles', async ($, on) => {
     if (argv[1] === 'run') {
       return { value: { exitCode: 0, stdout: '[]', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
     }
-    if (argv[2] === 'view') {
-      return { value: { exitCode: 0, stdout: JSON.stringify({ title: 'Add retries', isDraft: true, headRefName: 'feat' }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
+    if (argv[1] === 'api' || argv[2] === 'view') {
+      const stdout = argv[1] === 'api' ? meta({ title: 'Add retries', isDraft: true, headRefName: 'feat' }) : ''
+      return { value: { exitCode: argv[1] === 'api' ? 0 : 1, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
     }
     polls += 1
     const reply = replies.shift() ?? replies[replies.length - 1]
@@ -187,10 +192,10 @@ test('watches a PR the agent opens until CI settles', async ($, on) => {
 
   const pane = (surface: 'terminal' | 'desktop' = 'terminal') =>
     $.ui.mount({
-      plugin: 'ci-watch',
+      plugin: 'gh-ci',
       surface,
       component: 'Pane',
-      requestId: 'ci-watch',
+      requestId: 'gh-ci',
       props: {
         title: 'CI',
         isFocused: false,
@@ -271,9 +276,13 @@ test('tells Claude the result when onFinish is tell-claude', { options: { onFini
   on('ui.open', () => ({ value: { isPlaced: true } }) as never)
   on('ui.notify', () => ({ value: { isSent: true, channel: 'terminal_bell' } }) as never)
   on('process.run', (_, e) =>
-    e.argv[2] === 'view'
-      ? ok(JSON.stringify({ title: 'Add retries', isDraft: false, headRefName: 'feat' }))
-      : ok(checks(['pass', 'fail']), 1),
+    e.argv[1] === 'api'
+      ? ok(meta({ title: 'Add retries', isDraft: false, headRefName: 'feat', mergeable: 'CONFLICTING', threads: [false, true] }))
+      : e.argv[2] === 'view' && e.argv[3] === '91'
+        ? ok('job-1\tRun tests\t2026-10-09T10:01:00.1234567Z \x1b[31mError: expected 2, got 3\x1b[0m\njob-1\tRun tests\t2026-10-09T10:01:01.0Z ##[error]Process completed with exit code 1.\n')
+        : e.argv[2] === 'view'
+          ? ok('', 1)
+          : ok(checks(['pass', 'fail']), 1),
   )
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: URL, stderr: '' }, text: URL }) as never)
@@ -288,6 +297,22 @@ test('tells Claude the result when onFinish is tell-claude', { options: { onFini
   const text = JSON.stringify(notes[0]?.message.content)
   expect(text).toContain('CI failed on #42')
   expect(text).toContain('actions/runs/91')
+  // The failed job's log tail, the conflict and the open thread go along.
+  expect(text).toContain('Error: expected 2, got 3')
+  expect(text).not.toContain('\\u001b')
+  expect(text).toContain('conflicts with its base branch')
+  expect(text).toContain('1 review thread is unresolved')
+  const ui = await $.ui.mount({
+    plugin: 'gh-ci',
+    surface: 'terminal',
+    component: 'Pane',
+    requestId: 'gh-ci',
+    props: { title: 'CI', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} } as never,
+  })
+  expect(await ui.find({ type: 'Text', text: /^  Error: expected 2, got 3$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '⚠ merge conflict' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '◆ 1 unresolved thread' })).toBeDefined()
+  await ui.unmount()
 
   // Settled and told once: later ticks do not tell it again.
   await clock.advance(60000)
@@ -313,10 +338,10 @@ test('stacks a card per PR and scrolls them inside their rows', async ($, on) =>
   await clock.advance(1000)
 
   const ui = await $.ui.mount({
-    plugin: 'ci-watch',
+    plugin: 'gh-ci',
     surface: 'terminal',
     component: 'Pane',
-    requestId: 'ci-watch',
+    requestId: 'gh-ci',
     props: { title: 'CI', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 16 }, view: {} } as never,
   })
   // The newest PR's card fills the four rows; the older one waits below.
@@ -361,7 +386,9 @@ test('a chip beside the prompt and a strip behind the transcript follow a runnin
   on('ui.message', () => ({}) as never)
   let polls = 0
   on('process.run', (_, e) => {
-    if (e.argv[2] === 'view') return ok(JSON.stringify({ title: 'Add drift', isDraft: false, headRefName: 'feat/drift' }))
+    if (e.argv[1] === 'api') return ok(meta({ title: 'Add drift', isDraft: false, headRefName: 'feat/drift' }))
+    // The branch's PR at session start: none.
+    if (e.argv[2] === 'view') return { value: { exitCode: 1, stdout: '', stderr: 'no pull requests found', isStdoutTruncated: false, isStderrTruncated: false } } as never
     if (e.argv[2] === 'checks') polls++
     return ok(e.argv[1] === 'run' ? '[]' : checks(['pass', 'pending', 'pending', 'pending']))
   })
@@ -371,10 +398,10 @@ test('a chip beside the prompt and a strip behind the transcript follow a runnin
   await $.tool.call({ tool: 'Bash', command: 'gh pr create --fill' })
   await clock.advance(1000)
 
-  const chip = await $.ui.mount({ plugin: 'ci-watch', surface: 'terminal', component: 'BesidePrompt', props: { maxColumns: 30, floatRows: 0, floatColumns: 0 } as never })
+  const chip = await $.ui.mount({ plugin: 'gh-ci', surface: 'terminal', component: 'BesidePrompt', props: { maxColumns: 30, floatRows: 0, floatColumns: 0 } as never })
   expect((await chip.find({ type: 'Client' }))?.props).toMatchObject({ key: 'ci-chip', props: { text: 'CI #42 1/4', color: 'warning' } })
 
-  const strip = await $.ui.mount({ plugin: 'ci-watch', surface: 'terminal', component: 'Underlay', props: { columns: 80, rows: 20, isWorking: false, view: { kind: 'main' }, plugins: ['ci-watch'] } as never })
+  const strip = await $.ui.mount({ plugin: 'gh-ci', surface: 'terminal', component: 'Underlay', props: { columns: 80, rows: 20, isWorking: false, view: { kind: 'main' }, plugins: ['gh-ci'] } as never })
   // A quarter done: 5 of 20 rows lit at the bottom, the rest dim.
   expect(await strip.find({ type: 'Box', key: 'lit' })).toMatchObject({ props: { height: 5, backgroundColor: '#8a6410' } })
   expect(await strip.find({ type: 'Box', key: 'rest' })).toMatchObject({ props: { height: 15 } })
@@ -394,7 +421,61 @@ test('a chip beside the prompt and a strip behind the transcript follow a runnin
   expect(polls).toBeGreaterThanOrEqual(4)
 
   // No room beside the prompt: no chip.
-  const narrow = await $.ui.mount({ plugin: 'ci-watch', surface: 'terminal', component: 'BesidePrompt', props: { maxColumns: 4, floatRows: 0, floatColumns: 0 } as never })
+  const narrow = await $.ui.mount({ plugin: 'gh-ci', surface: 'terminal', component: 'BesidePrompt', props: { maxColumns: 4, floatRows: 0, floatColumns: 0 } as never })
   expect(await narrow.find({ type: 'Client' })).toBeUndefined()
   for (const ui of [chip, strip, narrow]) await ui.unmount()
+})
+
+test('reads a failed log into each job\'s tail, and the PR\'s conflicts and threads', async () => {
+  const log = ['build\tsetup\t2026-10-09T10:00:00.0Z ##[group]Run setup', ...Array.from({ length: 20 }, (_, i) => `test (ubuntu)\tRun\t2026-10-09T10:00:00.0Z line ${i}\twith a tab`)].join('\n')
+  const jobs = parseFailedLog(log)
+  expect(jobs.build).toBeUndefined()
+  expect(jobs['test (ubuntu)']).toHaveLength(LOG_LINES)
+  expect(jobs['test (ubuntu)']?.at(-1)).toBe('line 19\twith a tab')
+  expect(parseMeta(meta({ title: 't', isDraft: true, headRefName: 'b', mergeable: 'CONFLICTING', threads: [false, false, true] }))).toEqual({ title: 't', isDraft: true, branch: 'b', conflict: true, openThreads: 2 })
+  expect(parseMeta('{"data":{"repository":{"pullRequest":null}}}')).toBe(null)
+})
+
+test("watches the branch's open PR at session start, quietly when its CI was already done", async ($, on) => {
+  const clock = mock.clock(on, { now: Date.parse('2026-10-09T10:00:00Z') })
+  const ok = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }) as never
+  const toasts: string[] = []
+  let opened = 0
+  for (const event of ['command.register', 'ui.status'] as const) on(event, () => ({ value: undefined }) as never)
+  on('ui.toast', (_, e) => {
+    toasts.push((e as { text: string }).text)
+    return { value: undefined } as never
+  })
+  on('ui.open', () => {
+    opened += 1
+    return { value: { isPlaced: true } } as never
+  })
+  on('ui.notify', () => ({ value: { isSent: true, channel: 'terminal_bell' } }) as never)
+  on('process.run', (_, e) =>
+    e.argv[1] === 'api'
+      ? ok(meta({ title: 'Branch PR', isDraft: false, headRefName: 'feat' }))
+      : e.argv[2] === 'view' && e.argv[3] === '--json'
+        ? ok(JSON.stringify({ url: URL, state: 'OPEN' }))
+        : e.argv[1] === 'run'
+          ? ok('[]')
+          : ok(checks(['pass', 'fail']), 1),
+  )
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await clock.advance(1000)
+  await clock.advance(10000)
+  const ui = await $.ui.mount({
+    plugin: 'gh-ci',
+    surface: 'terminal',
+    component: 'Pane',
+    requestId: 'gh-ci',
+    props: { title: 'CI', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} } as never,
+  })
+  expect(await ui.find({ type: 'Text', text: ' FAILED ' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Branch PR/ })).toBeDefined()
+  await ui.unmount()
+  // Done before the session began: watched, but no pane pushed open and no notice.
+  expect(opened).toBe(0)
+  expect(toasts).toHaveLength(0)
 })

@@ -8,6 +8,7 @@ import { grepFiles, isScratchPath, namedPaths, parseShell, shellDir } from './pa
 import { clean, lineOf, oneLine, splitLines } from './text'
 import { pathRuns } from './paths'
 import { env } from './state'
+import { endedIn, isAlive, taskOf } from './tasks'
 
 test('finds the line an edit lands on', async () => {
   const text = 'a\nb\nc\nneedle\ne\n'
@@ -185,7 +186,7 @@ test('wraps a long line by cells, never splitting a wide character', async () =>
 })
 
 test('shortens a path from the middle, keeping its file name', async () => {
-  const path = 'plugins/follow/hooks/deep/register.tsx'
+  const path = 'plugins/tailgate/hooks/deep/register.tsx'
   expect(shortenPath(path, 80)).toBe(path)
   expect(shortenPath(path, 30)).toBe('plugins/…/deep/register.tsx')
   expect(shortenPath(path, 24)).toBe('plugins/…/register.tsx')
@@ -199,8 +200,8 @@ test('shortens a path from the middle, keeping its file name', async () => {
 })
 
 test('keeps the layout fixed and centres the focus a third down', async () => {
-  expect(codeLayout(40, 5, 6)).toEqual({ codeTop: 4, codeRows: 20 })
-  expect(codeLayout(16, 3, 3).codeRows).toBe(4)
+  expect(codeLayout(40, 5, 6, 3)).toEqual({ codeTop: 4, codeRows: 15 })
+  expect(codeLayout(16, 3, 3, 3).codeRows).toBe(4)
   expect(autoTop(50, 300, 30)).toBe(40)
   expect(autoTop(2, 300, 30)).toBe(0)
   expect(autoTop(295, 300, 30)).toBe(270)
@@ -254,4 +255,17 @@ test('underlines the paths the agent touched, whole, at word edges', async () =>
   expect(pathRuns('Makefile', [act('/elsewhere/Makefile', 'read')])).toEqual([])
   expect(pathRuns('anything', [])).toEqual([])
   env.root = ''
+})
+
+test('reads which task a call starts or stops, and when each kind runs out', async () => {
+  expect(taskOf('ScheduleWakeup', { stop: true }, { stopped: true }, 0)).toEqual({ stop: 'wakeup' })
+  expect(taskOf('TaskStop', { task_id: 'b9' }, { message: '', task_id: 'b9', task_type: 'shell' }, 0)).toEqual({ stop: 'b9' })
+  expect(taskOf('Bash', { command: 'ls' }, { stdout: '', stderr: '', interrupted: false }, 0)).toBeUndefined()
+  const once = taskOf('CronCreate', { cron: '30 14 * * *', prompt: 'remind me', recurring: false }, { id: 'c2', humanSchedule: 'at 14:30', recurring: false, nextFireAt: 1000 }, 0)?.start
+  expect(once && isAlive(once, 1000 + 59_000)).toBe(true)
+  expect(once && isAlive(once, 1000 + 61_000)).toBe(false)
+  const persistent = taskOf('Monitor', { description: 'd', timeout_ms: 0 }, { taskId: 'm2', timeoutMs: 0, persistent: true }, 0)?.start
+  expect(persistent && isAlive(persistent, 1e12)).toBe(true)
+  expect(endedIn('<task-notification><task-id>x</task-id><status>killed</status></task-notification>')).toEqual(['x'])
+  expect(endedIn('<task-notification><task-id>x</task-id></task-notification>')).toEqual([])
 })

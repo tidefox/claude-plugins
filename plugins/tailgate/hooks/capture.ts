@@ -377,8 +377,8 @@ export async function mirror($: EngineInterface, a: Activity) {
   const keys = `<C-\\><C-N>:e +${a.line ?? 1} ${escapeVim(a.path)}<CR>zz`
   try {
     const run = await $.process.run(['nvim', '--server', settings.nvimServer, '--remote-send', keys], { timeoutMs: 2000 })
-    if (run.exitCode !== 0) $.ui.status(`follow: nvim at ${settings.nvimServer} did not answer`)
+    if (run.exitCode !== 0) $.ui.status(`tailgate: nvim at ${settings.nvimServer} did not answer`)
   } catch {
-    $.ui.status('follow: nvim is not on PATH')
+    $.ui.status('tailgate: nvim is not on PATH')
   }
 }
