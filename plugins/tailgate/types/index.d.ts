@@ -14,7 +14,18 @@ export type SourceView = {
 export type DiffView = { mode: 'diff'; path: string; hunk: string; line: number; isCut: boolean; added: number; removed: number }
 
 /** What a shell command printed: stdout, then stderr, `isCut` when only the first lines are kept. A subagent's report, `isReport`, is the same with no prompt. */
-export type OutputView = { mode: 'output'; command: string; lines: string[]; isCut: boolean; isFailed: boolean; isReport?: boolean }
+export type OutputView = {
+  mode: 'output'
+  command: string
+  lines: string[]
+  isCut: boolean
+  isFailed: boolean
+  isReport?: boolean
+  /** Per line, the colours its own ANSI codes set; null for a line with none. */
+  styles?: (import('../hooks/ansi').Span[] | null)[]
+  /** A grammar to highlight colourless output with, guessed from the command. */
+  language?: string
+}
 
 export type FileView = SourceView | DiffView | OutputView
 

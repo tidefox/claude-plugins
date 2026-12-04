@@ -325,9 +325,36 @@ test('shows what a command printed in the code window', async ($, on) => {
   const ui = await $.ui.mount({ plugin: 'tailgate', surface: 'terminal', component: 'Pane', requestId: 'tailgate', props: props() })
   await ui.drawn()
   expect(await ui.find({ type: 'Text', text: /On branch main/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /git status/ })).toBeDefined()
-  expect(await ui.find({ type: 'Code' })).toBeUndefined()
+  // The command is highlighted as shell; the output stays plain text.
+  expect((await ui.find({ type: 'Code', text: 'git status' }))?.props.path).toBe('command.sh')
+  expect(await ui.find({ type: 'Code', text: /On branch/ })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: /output lines 1–3 of 3/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test("draws a command's own colours, and highlights colourless diff output", async ($, on) => {
+  mock.clock(on, { now: Date.parse('2026-10-20T10:00:00Z') })
+  on('fs.read', () => {
+    throw new Error('ENOENT')
+  })
+  on('session.cwd', () => ({ value: '/work/app' }) as never)
+  on('session.root', () => ({ value: '/work/app' }) as never)
+  on('ui.status', () => ({ value: undefined }) as never)
+  let out = '\x1b[31mFAIL\x1b[0m one test\n'
+  on('tool.call', () => ({ result: { stdout: out, stderr: '', interrupted: false } as never, text: 'ok' }))
+
+  await $.tool.call({ tool: 'Bash', command: 'bun test' })
+  let ui = await $.ui.mount({ plugin: 'tailgate', surface: 'terminal', component: 'Pane', requestId: 'tailgate', props: props() })
+  await ui.drawn()
+  expect((await ui.find({ type: 'Text', text: /^FAIL$/ }))?.props.color).toBe('#cd0000')
+  expect(await ui.find({ type: 'Text', text: /\[31m/ })).toBeUndefined()
+  await ui.unmount()
+
+  out = '-old\n+new\n'
+  await $.tool.call({ tool: 'Bash', command: 'git diff' })
+  ui = await $.ui.mount({ plugin: 'tailgate', surface: 'terminal', component: 'Pane', requestId: 'tailgate', props: props() })
+  await ui.drawn()
+  expect((await ui.find({ type: 'Code', text: /^\+new$/ }))?.props.language).toBe('diff')
   await ui.unmount()
 })
 

@@ -2,6 +2,7 @@ import type { EngineInterface, ToolCallInput, ToolCallResult } from 'claude-code
 
 import type { Activity, ActivityKind, DiffView, FileView } from '../types'
 import { baselineOf, remember } from './baseline'
+import { parseAnsi } from './ansi'
 import { buildHunk } from './diff'
 import { BINARY, isScratchPath, namedPaths, parseShell, resultText, grepFiles, shellDir } from './parse'
 import { EDIT_CONTEXT, HUNK_CAP, MAX_ACTIVITIES, MAX_FILE_CHARS, MAX_VIEWS, OUTPUT_LINES, READ_WINDOW, env } from './state'
@@ -194,14 +195,27 @@ function outputView(command: string, ran: ToolCallResult): FileView | null {
   const r = ran.result as { stdout?: unknown; stderr?: unknown; interrupted?: unknown } | null | undefined
   const text = [r?.stdout, r?.stderr].filter((t): t is string => typeof t === 'string' && t.trim() !== '').map(t => t.replace(/\n+$/, '')).join('\n')
   if (text === '') return null
-  const lines = splitLines(text).map(clean)
+  const all = splitLines(text)
+  const parsed = all.slice(0, OUTPUT_LINES).map(parseAnsi)
+  const styles = parsed.map(l => l.spans)
+  // Output that brings its own colour keeps it; plain output may still have a grammar.
+  const language = styles.some(s => s !== null) ? undefined : outputLanguage(command)
   return {
     mode: 'output',
     command: oneLine(command),
-    lines: lines.slice(0, OUTPUT_LINES),
-    isCut: lines.length > OUTPUT_LINES,
+    lines: parsed.map(l => clean(l.text)),
+    ...(styles.some(s => s !== null) ? { styles } : {}),
+    ...(language ? { language } : {}),
+    isCut: all.length > OUTPUT_LINES,
     isFailed: r?.interrupted === true,
   }
+}
+
+/** A grammar for output with no colour of its own, guessed from the command: the Bash tool has no TTY, so most print none. */
+export function outputLanguage(command: string): string | undefined {
+  if (/\bgit\s+(?:diff|show)\b|\bgit\s+log\b.*\s(?:-p|--patch)\b|(?:^|[;&|]\s*)diff\s/.test(command)) return 'diff'
+  if (/\bjq\b|--json\b|\bgh\s+api\b/.test(command)) return 'json'
+  return undefined
 }
 
 const GIT_STATS = 300

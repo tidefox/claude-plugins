@@ -2,6 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderInput, UiScrollInput, UiScrollResult } from 'claude-code'
 
 import type { Activity, ActivityKind } from '../types'
+import type { Span } from './ansi'
+import { charAt } from './ansi'
 import { forgetBaseline, forgetBaselines } from './baseline'
 import { fileLines, gitDiff, relative, sessionDiff } from './capture'
 import { diffRows } from './diff'
@@ -264,14 +266,65 @@ export async function renderPane($: EngineInterface, e: PaneRender) {
         <Box flexDirection="column">
           {shown.map((row, i) => {
             const isPrompt = !isReport && (row.new === 0 || row.new === end)
+            const { styles, language } = focus.view
+            const spans = isReport ? null : styles?.[row.new - 1]
+            if (!isPrompt && spans) {
+              // The command's own colours, sliced to this row's piece of the line.
+              const from = row.whole !== undefined ? charAt(row.whole, row.offset ?? 0, cellWidth) : 0
+              const to = from + row.text.length
+              const parts: { text: string; s?: Span }[] = []
+              let at = from
+              for (const s of spans) {
+                if (s.to <= at || s.from >= to) continue
+                if (s.from > at) parts.push({ text: row.text.slice(at - from, s.from - from) })
+                const end = Math.min(s.to, to)
+                parts.push({ text: row.text.slice(Math.max(at, s.from) - from, end - from), s })
+                at = end
+              }
+              if (at < to) parts.push({ text: row.text.slice(at - from) })
+              return (
+                <Text key={`t:${top + i}`} wrap="truncate-end">
+                  {parts.map((p, k) => (
+                    <Text key={k} color={p.s?.color} backgroundColor={p.s?.bg} bold={p.s?.bold} dimColor={p.s?.dim} inverse={p.s?.inverse}>
+                      {p.text}
+                    </Text>
+                  ))}
+                </Text>
+              )
+            }
+            if (!isPrompt && language && !isReport) {
+              // Colourless output in a guessed grammar, highlighted whole and cut to this piece like a file's line.
+              const whole = row.whole ?? row.text
+              return (
+                <Box key={`t:${top + i}`} overflow="hidden" flexGrow={1} height={1}>
+                  <Box flexShrink={0} width={cellWidth(whole)} marginLeft={-(row.offset ?? 0)}>
+                    <Code source={whole || ' '} language={language} wrap="truncate-end" />
+                  </Box>
+                </Box>
+              )
+            }
             if (!isPrompt) return <Text key={`t:${top + i}`} wrap="truncate-end">{row.text || ' '}</Text>
             // Only a prompt's first row carries the `$`; a wrapped command goes on beneath it.
             const isFirst = row.part === 0
+            if (row.new === 0) {
+              // The command highlighted as shell, whole, then cut to this row's piece: a quoted string that wraps keeps its colour.
+              const command = (row.whole ?? row.text).slice(PROMPT.length)
+              const shift = isFirst ? 0 : (row.offset ?? 0) - PROMPT.length
+              return (
+                <Box key={`t:${top + i}`} flexDirection="row" height={1}>
+                  {isFirst ? <Text bold color="success">{PROMPT}</Text> : ''}
+                  <Box overflow="hidden" flexGrow={1} height={1}>
+                    <Box flexShrink={0} width={cellWidth(command)} marginLeft={-shift}>
+                      <Code source={command || ' '} path="command.sh" wrap="truncate-end" />
+                    </Box>
+                  </Box>
+                </Box>
+              )
+            }
             return (
-              <Text key={`t:${top + i}`} wrap="truncate-end" bold={row.new === 0}>
-                {isFirst ? <Text bold color="success">{PROMPT.trim()} </Text> : ''}
-                {isFirst ? row.text.slice(PROMPT.length) : row.text}
-                {row.new === end ? <Text inverse> </Text> : ''}
+              <Text key={`t:${top + i}`} wrap="truncate-end">
+                <Text bold color="success">{PROMPT}</Text>
+                <Text inverse> </Text>
               </Text>
             )
           })}
