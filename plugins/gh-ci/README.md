@@ -5,7 +5,7 @@ A Claude Code mod that watches CI on pull requests the agent drafts or opens.
 - **The branch's PR:** when a session starts, it watches the current branch's open PR too. If that PR's CI was already done, it shows without a toast or a pushed-open pane.
 - **Detects** `gh pr create` (draft or not) and `gh pr ready` in any Bash call, plus GitHub MCP
   `create_pull_request` / ready-for-review tools, and reads the PR URL from the output.
-- **Polls** `gh pr checks <url>` every 15s (configurable) until every check settles, four times
+- **Polls** `gh pr checks <url>` every 30s (configurable) until every check settles, four times
   slower while the terminal window is in the background (known in the fullscreen layout, from
   the chip beside the prompt).
 - **Pane:** the same OpenCode-style fixed layout as [tailgate](../tailgate), in Claude's orange: a

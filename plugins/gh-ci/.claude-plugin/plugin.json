@@ -1,6 +1,6 @@
 {
   "name": "gh-ci",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "author": { "name": "tidefox" },
   "description": "Watches CI on PRs Claude drafts or opens, and on the branch's PR: a live pane with per-check status, failed jobs' log tails, merge conflicts and unresolved review threads, the status line, and a notification when CI settles",
   "types": "./types/index.d.ts",
@@ -9,7 +9,7 @@
       "type": "number",
       "title": "Poll interval (seconds)",
       "description": "How often gh pr checks is asked while a PR's CI runs",
-      "default": 15
+      "default": 30
     },
     "onFinish": {
       "type": "string",

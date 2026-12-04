@@ -141,7 +141,7 @@ test('keeps a narrow pane inside its cells: whole badge, tally and times, long n
   }
 })
 
-test('watches a PR the agent opens until CI settles', async ($, on) => {
+test('watches a PR the agent opens until CI settles', { options: { pollSeconds: 15 } }, async ($, on) => {
   const clock = mock.clock(on, { now: Date.parse('2026-10-09T10:00:00Z') })
   const toasts: string[] = []
   const status: (string | undefined)[] = []
@@ -378,7 +378,7 @@ test('says the CI state in a few cells, and lights the edge strip by it', async 
   expect(stripOf(pr('no-ci', []), 0)).toBeNull()
 })
 
-test('a chip beside the prompt and a strip behind the transcript follow a running PR; polling rests while the window is away', async ($, on) => {
+test('a chip beside the prompt and a strip behind the transcript follow a running PR; polling rests while the window is away', { options: { pollSeconds: 15 } }, async ($, on) => {
   const clock = mock.clock(on, { now: Date.parse('2026-10-09T10:00:00Z') })
   const ok = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }) as never
   for (const event of ['command.register', 'ui.status', 'ui.toast'] as const) on(event, () => ({ value: undefined }) as never)

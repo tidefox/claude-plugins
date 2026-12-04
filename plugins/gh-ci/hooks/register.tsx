@@ -302,7 +302,7 @@ async function rowHover($: EngineInterface): Promise<string> {
   return /light/.test(name) ? '#dcdcdc' : /ansi/.test(name) ? 'subtle' : '#303030'
 }
 
-let pollMs = 15000
+let pollMs = 30000
 let onFinish = 'notify'
 /** Whether the window has the focus, as the chip beside the prompt reports it; true until it says otherwise. */
 let isWindowFocused = true
@@ -561,7 +561,7 @@ async function rerunFailed($: EngineInterface, pr: WatchedPr) {
 }
 
 export const register: Register = (on, options) => {
-  pollMs = Math.max(5, Number(options.pollSeconds ?? 15)) * 1000
+  pollMs = Math.max(5, Number(options.pollSeconds ?? 30)) * 1000
   onFinish = String(options.onFinish ?? 'notify')
   blockBackgroundOption = String(options.blockBackground ?? 'auto').trim() || 'auto'
   themeName = null
