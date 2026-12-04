@@ -1,7 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { LIFE_TICKS, RISE_TICKS, SPAWN_TICKS, TICK_MS } from './drift'
-
 const FILE = '/work/app/src/main.ts'
 const SCRATCH = '/tmp/claude-501/proj/session/scratchpad/notes.md'
 
@@ -439,78 +437,4 @@ test('shows the whole file against the last commit on g, or says why it cannot',
   await ui.press({ key: 'git' })
   expect(await ui.find({ type: 'Text', text: /^lines 1–3 of 3/ })).toBeDefined()
   await ui.unmount()
-})
-
-test('drifts the latest change up the blank cells behind the transcript while Claude works', async ($, on) => {
-  const clock = mock.clock(on, { now: Date.parse('2026-10-20T10:00:00Z') })
-  const files = new Map<string, string>([['/work/app/src/new.ts', 'export const drifted = false\n']])
-  on('fs.read', (_, e) => {
-    const text = files.get((e as { path: string }).path)
-    if (text === undefined) throw new Error('ENOENT')
-    return { value: text } as never
-  })
-  on('session.cwd', () => ({ value: '/work/app' }) as never)
-  on('session.root', () => ({ value: '/work/app' }) as never)
-  on('ui.status', () => ({ value: undefined }) as never)
-  on('tool.call', (_, e) => {
-    if (e.tool === 'Edit') files.set(e.file_path, (files.get(e.file_path) ?? '').replace(e.old_string, e.new_string))
-    return { result: {} as never, text: 'ok' }
-  })
-  const blits: { cells: string; columns: number; rows: number }[] = []
-  on('ui.blit', (_, e) => (blits.push(e as never), { value: {} }) as never)
-  on('command.register', () => ({ value: undefined }) as never)
-  on('ui.open', () => ({ value: { isPlaced: true } }) as never)
-  on('env.get', () => ({ value: undefined }) as never)
-  on('turn.complete', (_, e) => ({ text: e.answer }))
-  await $.tool.call({ tool: 'Edit', file_path: '/work/app/src/new.ts', old_string: 'false', new_string: 'true' })
-
-  const COLUMNS = 40
-  const ROWS = 6
-  // The cells as text rows: what each cell's code point draws.
-  const text = (cells: string) => {
-    const bytes = Uint8Array.from(atob(cells), c => c.charCodeAt(0))
-    const words = new Uint32Array(bytes.buffer)
-    return Array.from({ length: ROWS }, (_, y) =>
-      Array.from({ length: COLUMNS }, (_, x) => String.fromCharCode(words[(y * COLUMNS + x) * 3]!)).join('').trimEnd())
-  }
-
-  const props = { columns: COLUMNS, rows: ROWS, isWorking: true, view: { kind: 'main' }, plugins: ['follow'] }
-  const ui = await $.ui.mount({ plugin: 'follow', surface: 'terminal', component: 'Underlay', props: props as never })
-  const raster = await ui.find({ type: 'Raster' })
-  expect(raster?.props).toMatchObject({ key: 'drift', columns: COLUMNS, rows: ROWS })
-  // Nothing yet: every cell blank, so nothing is painted over the transcript.
-  expect(text(String(raster?.props.cells)).every(r => r === '')).toBe(true)
-
-  // A line of the write starts on the bottom row...
-  await clock.advance(TICK_MS * SPAWN_TICKS)
-  expect(blits).toHaveLength(1)
-  const first = text(blits[0]!.cells)
-  expect(first[ROWS - 1]!.trim()).toBe('export const drifted = true')
-  // ...and rises a row at a time.
-  await clock.advance(TICK_MS * RISE_TICKS)
-  expect(text(blits.at(-1)!.cells)[ROWS - 2]!.trim()).toBe('export const drifted = true')
-
-  // The turn ends: no new lines, and once the last has risen off, no more repaints.
-  await $.turn.complete({ turnId: 't1', answer: 'done', durationMs: 1000, isAborted: false, reason: 'answer' })
-  await clock.advance(TICK_MS * LIFE_TICKS)
-  expect(text(blits.at(-1)!.cells).every(r => r === '')).toBe(true)
-  const settled = blits.length
-  await clock.advance(TICK_MS * LIFE_TICKS)
-  expect(blits).toHaveLength(settled)
-
-  // The next tool call starts it again.
-  await $.tool.call({ tool: 'Read', file_path: '/work/app/src/new.ts' })
-  await clock.advance(TICK_MS * SPAWN_TICKS)
-  expect(blits.length).toBeGreaterThan(settled)
-  await ui.unmount()
-})
-
-test('draws the drift layer at a real window size and at the largest a Raster takes', async ($, on) => {
-  mock.clock(on, { now: Date.parse('2026-10-20T10:00:00Z') })
-  for (const [columns, rows] of [[220, 60], [512, 256], [900, 400]] as const) {
-    const ui = await $.ui.mount({ plugin: 'follow', surface: 'terminal', component: 'Underlay', props: { columns, rows, isWorking: true, view: { kind: 'main' }, plugins: ['follow'] } as never })
-    // Past a Raster's limits the layer is cut to them, not refused.
-    expect((await ui.find({ type: 'Raster' }))?.props).toMatchObject({ columns: Math.min(512, columns), rows: Math.min(256, rows) })
-    await ui.unmount()
-  }
 })

@@ -12,7 +12,6 @@ A Claude Code mod that follows the agent, like Zed's "follow" mode: a live sideb
 - **Subagent reports:** when a subagent hands back its report, Trail gets a `report` row (`Explore: Found the parser.`); pin it to read the whole report in the code window. A report that did not finish says so. The report reaches the agent unchanged.
 - **Git diff:** press `g` to see the focused file against the last commit (every uncommitted change in it, not only the agent's last edit), and `g` again for the file itself. Outside a Git working copy, or with nothing changed, the code window says why.
 - **Paths in your prompt:** as you type, any path the agent has touched is underlined in the draft, in the color of what it did (read blue, edit amber, write green): the absolute path, the project-relative one, or a bare file name with an extension (`pane.tsx`). Only the look of the draft changes, never its text.
-- **Drift:** in the fullscreen layout, while Claude works, lines of its latest edit or read rise slowly through the empty space behind the transcript and fade out. The engine draws them only in blank cells, never under text, and not at all under reduced motion or a screen reader.
 - **Code view background:** a shade dimmer than the terminal (by theme) so the code window stands apart. Set `codeBackground` in `/config` to `none`, or to any color such as `#1e1e2e`.
 - **Neovim mirror (optional):** set `nvimServer` in `/config` to a `nvim --listen` address, and each focus change opens the file at that line in your Neovim too.
 
@@ -23,8 +22,6 @@ The pane docks as a sidebar beside the transcript only in Claude Code's fullscre
 ```sh
 CLAUDE_CODE_NO_FLICKER=1 claude
 ```
-
-The drift behind the transcript needs the fullscreen layout too.
 
 ## Commands
 

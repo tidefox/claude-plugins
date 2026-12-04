@@ -6,7 +6,6 @@ import { plan, trim, mirror } from './capture'
 import type { Plan } from './capture'
 import { ago, footerWhat, shortPath } from './labels'
 import { clip, shortenPath } from './layout'
-import { renderDrift, restDrift, wakeDrift } from './drift'
 import { renderPane, scrollPane } from './pane'
 import { pathRuns } from './paths'
 import { BADGE, DOCK_MIN_COLUMNS, LINGER_MS, OUTPUT_LINES, PANE, SIDEBAR_COLUMNS, env, settings } from './state'
@@ -57,7 +56,6 @@ export const register: Register = (on, options) => {
   // The status line names what the agent is doing; once the turn ends it is doing nothing.
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
-      restDrift()
       // Redraw the footer now, and again once the finished call's linger has run out.
       $.ui.invalidate('ui.render')
       $.clock.after(LINGER_MS + 500, () => $.ui.invalidate('ui.render'))
@@ -99,7 +97,6 @@ export const register: Register = (on, options) => {
     } catch {
       return next(e)
     }
-    wakeDrift($)
     const activity: Activity = {
       ...p.activity,
       id: e.tool_use_id,
@@ -234,9 +231,6 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => next(e))
 
   on('ui.render', { component: 'Pane', requestId: PANE }, renderPane)
-
-  // Behind the fullscreen transcript, lines of the agent's latest work drift up and fade while it works.
-  on('ui.render', { component: 'Underlay' }, ($, e, next) => (e.plugin === 'follow' && e.surface === 'terminal' ? renderDrift($, e) : next(e))).catch(($, e, next) => next(e))
 
   // The wheel over the code window scrolls the code, not the pane: the layout is fixed.
   on('ui.scroll', { component: 'Pane', requestId: PANE }, scrollPane).catch(($, e, next) => next(e))
