@@ -11,7 +11,7 @@
       "name": "gh-ci",
       "source": "./plugins/gh-ci",
       "description": "Watches CI on PRs Claude drafts or opens, and on the branch's PR: a live pane with per-check status, failed jobs' log tails, merge conflicts and unresolved review threads, the status line, and a notification when CI settles",
-      "version": "0.7.1",
+      "version": "0.8.0",
       "category": "productivity",
       "keywords": [
         "ci",
@@ -26,7 +26,7 @@
       "name": "tailgate",
       "source": "./plugins/tailgate",
       "description": "Follow the agent: a live sidebar showing the file and lines it is reading, editing or writing right now, like Zed's follow mode, and the crons, loops, background shells and monitors it left running",
-      "version": "0.9.0",
+      "version": "0.9.1",
       "category": "productivity",
       "keywords": [
         "follow",

@@ -71,30 +71,86 @@ function toTime(iso: unknown): number | null {
   return Number.isFinite(t) && t > 946684800000 ? t : null
 }
 
-export function parseChecks(stdout: string): Check[] {
-  const rows = JSON.parse(stdout) as Record<string, unknown>[]
-  return rows.map(row => ({
+type Row = Record<string, unknown>
+const rowsOf = (body: unknown, key: string) => (((body ?? {}) as Row)[key] ?? []) as Row[]
+
+/** A finished check run's conclusion as a bucket, as `gh pr checks` sorts them: anything else failed. */
+const CONCLUSION: Record<string, CheckBucket> = { success: 'pass', skipped: 'skipping', neutral: 'skipping', cancelled: 'cancel' }
+
+/** The REST check runs of a commit, each named by its workflow (`workflows`: run id to name) where it has one. */
+export function parseCheckRuns(body: unknown, workflows: Map<string, string>): Check[] {
+  return rowsOf(body, 'check_runs').map(row => {
+    const link = String(row.html_url ?? row.details_url ?? '')
+    const isDone = row.status === 'completed'
+    return {
+      name: String(row.name ?? ''),
+      workflow: workflows.get(/\/actions\/runs\/(\d+)/.exec(link)?.[1] ?? '') ?? '',
+      bucket: isDone ? (CONCLUSION[String(row.conclusion)] ?? 'fail') : 'pending',
+      link,
+      startedAt: toTime(row.started_at),
+      completedAt: isDone ? toTime(row.completed_at) : null,
+    }
+  })
+}
+
+/** The commit statuses other services post (a deploy preview, a coverage bot), from the combined status. */
+export function parseStatuses(body: unknown): Check[] {
+  return rowsOf(body, 'statuses').map(row => {
+    const state = String(row.state ?? '')
+    return {
+      name: String(row.context ?? ''),
+      workflow: '',
+      bucket: state === 'pending' ? 'pending' : state === 'success' ? 'pass' : 'fail',
+      link: String(row.target_url ?? ''),
+      startedAt: toTime(row.created_at),
+      completedAt: state === 'pending' ? null : toTime(row.updated_at),
+    }
+  })
+}
+
+/** GitHub Actions runs in progress, from `actions/runs`. */
+export function parseRuns(body: unknown): WorkflowRun[] {
+  return rowsOf(body, 'workflow_runs').map(row => ({
+    url: String(row.html_url ?? ''),
     name: String(row.name ?? ''),
-    workflow: String(row.workflow ?? ''),
-    bucket: (['pass', 'fail', 'pending', 'skipping', 'cancel'].includes(String(row.bucket))
-      ? row.bucket
-      : 'pending') as CheckBucket,
-    link: String(row.link ?? ''),
-    startedAt: toTime(row.startedAt),
-    completedAt: toTime(row.completedAt),
+    title: String(row.display_title ?? ''),
+    branch: String(row.head_branch ?? ''),
+    event: String(row.event ?? ''),
+    startedAt: toTime(row.run_started_at),
   }))
 }
 
-export function parseRuns(stdout: string): WorkflowRun[] {
-  const rows = JSON.parse(stdout) as Record<string, unknown>[]
-  return rows.map(row => ({
-    url: String(row.url ?? ''),
-    name: String(row.workflowName ?? row.name ?? ''),
-    title: String(row.displayTitle ?? ''),
-    branch: String(row.headBranch ?? ''),
-    event: String(row.event ?? ''),
-    startedAt: toTime(row.startedAt),
-  }))
+/** An answer of `gh api -i`: its HTTP status, ETag and body. */
+export function parseHttp(out: string): { status: number; etag: string | null; body: string } {
+  const at = out.search(/\r?\n\r?\n/)
+  const head = at < 0 ? out : out.slice(0, at)
+  return {
+    status: Number(/^HTTP\/\S+\s+(\d{3})/.exec(head)?.[1] ?? 0),
+    etag: /^etag:[ \t]*(.+?)[ \t]*$/im.exec(head)?.[1] ?? null,
+    body: at < 0 ? '' : out.slice(at).trim(),
+  }
+}
+
+/** The last answer of each REST path, by its ETag. */
+const answers = new Map<string, { etag: string; body: string }>()
+const ANSWERS_MAX = 64
+
+/**
+ * GET a REST path through `gh api`, sending the last answer's ETag: GitHub answers 304 when
+ * nothing changed, which does not count against the hourly rate limit, and the kept body stands.
+ * gh exits 1 on a 304, so the status line decides, not the exit code.
+ */
+async function getJson($: EngineInterface, path: string): Promise<unknown> {
+  const kept = answers.get(path)
+  const res = await $.process.run(['gh', 'api', '-i', ...(kept ? ['-H', `If-None-Match: ${kept.etag}`] : []), path])
+  const { status, etag, body } = parseHttp(res.stdout)
+  if (status === 304 && kept) return JSON.parse(kept.body)
+  if (status < 200 || status >= 300) throw new Error((res.stderr.trim() || `gh api ${path}: HTTP ${status || res.exitCode}`).split('\n')[0])
+  answers.delete(path)
+  if (etag) answers.set(path, { etag, body })
+  // The oldest path goes first: a sha CI has moved past is never asked again.
+  if (answers.size > ANSWERS_MAX) answers.delete(answers.keys().next().value ?? '')
+  return JSON.parse(body)
 }
 
 /** Lines of a failed job's log kept: its tail, where the error usually is. */
@@ -115,22 +171,16 @@ export function parseFailedLog(stdout: string): Record<string, string[]> {
   return jobs
 }
 
-const META_QUERY =
-  'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){title isDraft headRefName mergeable reviewThreads(first:100){nodes{isResolved}}}}}'
+/** Review threads are GraphQL alone, and GraphQL has no conditional requests: asked in the slow lane. */
+const THREADS_QUERY =
+  'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved}}}}}'
 
-/** The PR's title, draft state and branch, whether it conflicts, and its unresolved review threads, from `META_QUERY`. */
-export function parseMeta(stdout: string): Partial<WatchedPr> | null {
+/** How many of the PR's review threads are unresolved, from `THREADS_QUERY`; null when the PR is not there. */
+export function parseThreads(stdout: string): number | null {
   const pr = (JSON.parse(stdout) as { data?: { repository?: { pullRequest?: Record<string, unknown> | null } } }).data?.repository?.pullRequest
   if (!pr) return null
   // shortcut: only the first 100 threads are counted; page through reviewThreads if a PR ever has more.
-  const threads = ((pr.reviewThreads as { nodes?: { isResolved?: boolean }[] } | undefined)?.nodes ?? []).filter(n => n?.isResolved === false)
-  return {
-    title: String(pr.title ?? ''),
-    isDraft: pr.isDraft === true,
-    branch: String(pr.headRefName ?? ''),
-    conflict: pr.mergeable === 'CONFLICTING',
-    openThreads: threads.length,
-  }
+  return ((pr.reviewThreads as { nodes?: { isResolved?: boolean }[] } | undefined)?.nodes ?? []).filter(n => n?.isResolved === false).length
 }
 
 export function phaseOf(checks: Check[]): Phase {
@@ -340,7 +390,7 @@ function patch($: EngineInterface, url: string, fields: Partial<WatchedPr>) {
 }
 
 async function openPane($: EngineInterface) {
-  const opened = await $.ui.open({ id: PANE, title: 'CI', columns: SIDEBAR_COLUMNS, rows: 30 })
+  const opened = await $.ui.open({ id: PANE, title: 'gh-ci', columns: SIDEBAR_COLUMNS, rows: 30 })
   await update($, paneShown, () => opened.isPlaced)
 }
 
@@ -392,7 +442,7 @@ async function announce($: EngineInterface, pr: WatchedPr) {
         ? `✗ CI failed on #${pr.number}: ${failed.map(c => c.name).join(', ')}`
         : `No CI checks reported on #${pr.number}`
   $.ui.toast(text)
-  void $.ui.notify(text, { title: pr.title ? `CI · ${pr.title}` : 'CI' })
+  void $.ui.notify(text, { title: pr.title ? `gh-ci · ${pr.title}` : 'gh-ci' })
 
   if (onFinish === 'notify' || pr.phase === 'no-ci') return
   const detail = failed
@@ -418,22 +468,19 @@ async function poll($: EngineInterface, pr: WatchedPr) {
     const t = await $.clock.now()
     await patch($, pr.url, { polledAt: t })
 
-    await pollMeta($, pr)
-
-    // gh exits 8 while checks are pending and 1 when one failed: the JSON is on stdout either way.
-    const run = await $.process.run([
-      'gh', 'pr', 'checks', pr.url, '--json', 'bucket,name,workflow,link,startedAt,completedAt',
+    // Every call conditional: while nothing changed, a poll costs no rate limit at all.
+    const sha = await readPull($, pr)
+    const at = `repos/${pr.repo}/commits/${sha}`
+    // shortcut: only the first 100 check runs and workflow runs are read; page through if a PR ever has more.
+    const [checkRuns, statuses, flows] = await Promise.all([
+      getJson($, `${at}/check-runs?per_page=100`),
+      getJson($, `${at}/status`),
+      getJson($, `repos/${pr.repo}/actions/runs?head_sha=${sha}&per_page=100`).catch(() => ({})),
     ])
-    const out = run.stdout.trim()
-    let next: Partial<WatchedPr>
-    if (out.startsWith('[')) {
-      const checks = parseChecks(out)
-      next = { checks, phase: phaseOf(checks), error: null }
-    } else if (/no checks reported/i.test(run.stderr)) {
-      next = { checks: [], phase: t - pr.addedAt > NO_CI_GRACE_MS ? 'no-ci' : 'waiting', error: null }
-    } else {
-      next = { phase: 'error', error: (run.stderr.trim() || `gh exited ${run.exitCode}`).split('\n')[0] ?? null }
-    }
+    const names = new Map(rowsOf(flows, 'workflow_runs').map(row => [String(row.id), String(row.name ?? '')]))
+    const checks = [...parseCheckRuns(checkRuns, names), ...parseStatuses(statuses)]
+    let next: Partial<WatchedPr> =
+      checks.length > 0 ? { checks, phase: phaseOf(checks), error: null } : { checks: [], phase: t - pr.addedAt > NO_CI_GRACE_MS ? 'no-ci' : 'waiting', error: null }
 
     // Every check reported so far may be done while later jobs have yet to register, or a
     // re-run has yet to show: settle only when a second poll sees the same settled set.
@@ -465,16 +512,25 @@ async function poll($: EngineInterface, pr: WatchedPr) {
   }
 }
 
-/** When each PR's title, conflicts and review threads were last asked for. */
-const metaAt = new Map<string, number>()
+/** The PR's title, draft state, branch and whether it conflicts, from its conditional REST answer; resolves its head commit. */
+async function readPull($: EngineInterface, pr: WatchedPr): Promise<string> {
+  const p = (await getJson($, `repos/${pr.repo}/pulls/${pr.number}`)) as { title?: string; draft?: boolean; head?: { ref?: string; sha?: string }; mergeable_state?: string }
+  const fields = { title: p.title ?? '', isDraft: p.draft === true, branch: p.head?.ref ?? '', conflict: p.mergeable_state === 'dirty' }
+  // A write redraws the pane: only when something changed.
+  if (Object.entries(fields).some(([k, v]) => pr[k as keyof WatchedPr] !== v)) await patch($, pr.url, fields)
+  if (!p.head?.sha) throw new Error(`no head commit for ${pr.repo}#${pr.number}`)
+  return p.head.sha
+}
 
-async function pollMeta($: EngineInterface, pr: WatchedPr) {
-  metaAt.set(pr.url, await $.clock.now())
+/** When each PR's slow lane last ran: its review threads, and a settled PR's title and conflicts. */
+const slowAt = new Map<string, number>()
+
+async function readThreads($: EngineInterface, pr: WatchedPr) {
   const [owner = '', name = ''] = pr.repo.split('/')
   // -f keeps owner and name strings: -F would read a repo named 123 as a number.
-  const res = await $.process.run(['gh', 'api', 'graphql', '-f', `query=${META_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${pr.number}`])
-  const meta = res.exitCode === 0 ? parseMeta(res.stdout) : null
-  if (meta) await patch($, pr.url, meta)
+  const res = await $.process.run(['gh', 'api', 'graphql', '-f', `query=${THREADS_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${pr.number}`])
+  const open = res.exitCode === 0 ? parseThreads(res.stdout) : null
+  if (open !== null && open !== pr.openThreads) await patch($, pr.url, { openThreads: open })
 }
 
 /** The run ids behind a PR's failed GitHub Actions checks. */
@@ -500,18 +556,22 @@ async function readFailedLogs($: EngineInterface, pr: WatchedPr): Promise<Record
 let runsAt = 0
 let runsBusy = false
 
+/** The session's own repo (`owner/name`), asked once; null outside a GitHub checkout. */
+let homeRepo: Promise<string | null> | null = null
+
 /** Every GitHub Actions run in progress, whatever started it: the session's repo and each watched PR's. */
 async function pollRuns($: EngineInterface, list: WatchedPr[]) {
   if (runsBusy) return
   runsBusy = true
   try {
-    const fields = 'url,workflowName,displayTitle,headBranch,event,startedAt'
-    const repos = [...new Set(list.map(pr => pr.repo))]
+    homeRepo ??= $.process
+      .run(['gh', 'repo', 'view', '--json', 'nameWithOwner', '-q', '.nameWithOwner'])
+      .then(res => (res.exitCode === 0 && res.stdout.trim() ? res.stdout.trim() : null))
+      .catch(() => null)
+    const home = await homeRepo
+    const repos = [...new Set([...(home ? [home] : []), ...list.map(pr => pr.repo)])]
     const found = await Promise.all(
-      [[], ...repos.map(r => ['-R', r])].map(async target => {
-        const res = await $.process.run(['gh', 'run', 'list', '--status', 'in_progress', '--limit', '20', '--json', fields, ...target])
-        return res.exitCode === 0 && res.stdout.trim().startsWith('[') ? parseRuns(res.stdout) : []
-      }),
+      repos.map(r => getJson($, `repos/${r}/actions/runs?status=in_progress&per_page=20`).then(parseRuns, () => [])),
     )
     const all = [...new Map(found.flat().map(r => [r.url, r])).values()]
     await update($, runs, () => all.sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0)))
@@ -537,8 +597,13 @@ async function tick($: EngineInterface) {
   const isShown = await read($, paneShown)
   for (const pr of list) {
     if (isActive(pr) && (pr.polledAt === null || t - pr.polledAt >= every)) void poll($, pr)
-    // A settled PR can still gain a conflict or a review thread: asked less often, and only while the pane shows it.
-    else if (!isActive(pr) && isShown && t - (metaAt.get(pr.url) ?? 0) >= every * UNFOCUSED_SLOWDOWN) void pollMeta($, pr).catch(() => undefined)
+    // The slow lane: review threads (GraphQL, never free) for a running PR, and for a settled one
+    // its conflicts too, which it can still gain, while the pane shows it.
+    if ((isActive(pr) || isShown) && t - (slowAt.get(pr.url) ?? 0) >= every * UNFOCUSED_SLOWDOWN) {
+      slowAt.set(pr.url, t)
+      void readThreads($, pr).catch(() => undefined)
+      if (!isActive(pr)) void readPull($, pr).catch(() => undefined)
+    }
   }
 }
 
@@ -569,7 +634,7 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'gh-ci',
-      description: 'CI watcher: open the pane, or watch <PR url|owner/repo#N>, clear, stop',
+      description: 'gh-ci: watch CI on pull requests. Open the pane, or watch <PR url|owner/repo#N>, clear, stop',
       argumentHint: '[watch <pr> | clear | stop]',
       immediate: true,
     })
@@ -971,7 +1036,7 @@ export const register: Register = (on, options) => {
         <Box flexDirection="row" height={1}>
           <Box flexGrow={1} flexShrink={1}>
             <Text wrap="truncate-end">
-              <Text bold color="claude">CI watch</Text>
+              <Text bold color="claude">gh-ci</Text>
               <Text dimColor>  {who}</Text>
             </Text>
           </Box>

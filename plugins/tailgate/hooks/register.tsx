@@ -31,7 +31,7 @@ async function reset($: EngineInterface) {
   $.ui.status(undefined)
 }
 
-const openPane = ($: EngineInterface) => $.ui.open({ id: PANE, title: 'Follow', columns: SIDEBAR_COLUMNS, rows: 30 })
+const openPane = ($: EngineInterface) => $.ui.open({ id: PANE, title: 'tailgate', columns: SIDEBAR_COLUMNS, rows: 30 })
 
 export const register: Register = (on, options) => {
   settings.nvimServer = String(options.nvimServer ?? '').trim()
@@ -43,7 +43,7 @@ export const register: Register = (on, options) => {
     env.home = (await $.env.get('HOME').catch(() => undefined)) ?? ''
     await $.command.register({
       name: 'tailgate',
-      description: 'Follow the agent: open the live file pane, or `live`, `clear`',
+      description: 'tailgate: follow the agent. Open the live pane, or `live`, `clear`',
       argumentHint: '[live | clear]',
       immediate: true,
     })
@@ -79,7 +79,7 @@ export const register: Register = (on, options) => {
     const verb = e.args.trim()
     if (verb === 'clear') {
       await reset($)
-      return { text: 'Follow trail cleared.' }
+      return { text: 'tailgate: trail cleared.' }
     }
     if (verb === 'live') {
       await update($, pinned, () => null)
@@ -89,13 +89,13 @@ export const register: Register = (on, options) => {
     const { isFullscreen, columns } = e.presentation
     if (!isFullscreen) {
       return {
-        text: 'Following the agent, above the prompt. For a sidebar beside the transcript, restart with CLAUDE_CODE_NO_FLICKER=1 (fullscreen layout) in a terminal at least 110 columns wide.',
+        text: 'tailgate is following the agent, above the prompt. For a sidebar beside the transcript, restart with CLAUDE_CODE_NO_FLICKER=1 (fullscreen layout) in a terminal at least 110 columns wide.',
       }
     }
     if (columns < DOCK_MIN_COLUMNS) {
-      return { text: `Following the agent. Widen the terminal to ${DOCK_MIN_COLUMNS}+ columns (now ${columns}) to dock it as a sidebar.` }
+      return { text: `tailgate is following the agent. Widen the terminal to ${DOCK_MIN_COLUMNS}+ columns (now ${columns}) to dock it as a sidebar.` }
     }
-    return { text: 'Following the agent in the sidebar.' }
+    return { text: 'tailgate is following the agent in the sidebar.' }
   })
 
   on('tool.call', async ($, e, next) => {

@@ -381,7 +381,7 @@ export async function renderPane($: EngineInterface, e: PaneRender) {
       <Box flexDirection="row" height={1}>
         <Box flexGrow={1} flexShrink={1}>
           <Text wrap="truncate-end">
-            <Text bold color="claude">Follow</Text>
+            <Text bold color="claude">tailgate</Text>
             <Text dimColor>  {who}</Text>
           </Text>
         </Box>

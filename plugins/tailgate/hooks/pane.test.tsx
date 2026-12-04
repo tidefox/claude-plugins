@@ -19,7 +19,7 @@ async function diffLines(ui: Mounted): Promise<string> {
 }
 
 const props = (bodyRows = 45) => ({
-  title: 'Follow',
+  title: 'tailgate',
   isFocused: false,
   bodyColumns: 60,
   placement: 'dock' as const,
