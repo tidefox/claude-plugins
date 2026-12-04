@@ -1,0 +1,16 @@
+{
+  "name": "nvim-mirror",
+  "version": "0.1.0",
+  "author": {
+    "name": "tidefox"
+  },
+  "description": "Mirror the agent in your Neovim: each file it reads, edits or writes opens there at the line it is on",
+  "userConfig": {
+    "nvimServer": {
+      "type": "string",
+      "title": "Neovim server to mirror into",
+      "description": "Optional. A Neovim --listen address (e.g. /tmp/nvim-follow.sock): each focus change opens the file at the line there too",
+      "default": ""
+    }
+  }
+}

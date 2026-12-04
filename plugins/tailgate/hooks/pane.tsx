@@ -1,15 +1,14 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderInput, UiScrollInput, UiScrollResult } from 'claude-code'
 
-import type { Activity, ActivityKind, BackgroundTask } from '../types'
-import { fileLines, gitDiff, mirror, relative } from './capture'
+import type { Activity, ActivityKind } from '../types'
+import { fileLines, gitDiff, relative } from './capture'
 import { diffRows } from './diff'
 import { ago, fitActivity } from './labels'
 import type { CodeRow } from './layout'
-import { autoTop, cellWidth, clip, codeLayout, shortenPath, thumb, wrapRows } from './layout'
+import { autoTop, cellWidth, codeLayout, shortenPath, thumb, wrapRows } from './layout'
 import { isScratchPath } from './parse'
-import { ACTION, AGE, BADGE, CHIP, FILE_ROWS, HUNK_CONTEXT, LETTER, SCROLL_STEP, TASK_ROWS, TRAIL_ROWS, settings } from './state'
-import { isAlive } from './tasks'
+import { ACTION, AGE, BADGE, CHIP, FILE_ROWS, HUNK_CONTEXT, LETTER, SCROLL_STEP, TRAIL_ROWS, settings } from './state'
 import { oneLine } from './text'
 
 // The engine reads a file's state by scanning it, so each file that reads or writes these declares them itself.
@@ -20,16 +19,6 @@ const scroll = atom({ plugin: 'tailgate', key: 'scroll' } as const, null)
 const lists = atom({ plugin: 'tailgate', key: 'lists' } as const, { files: 0, trail: 0 })
 /** Whether the code window shows the focused file against Git's last commit. */
 const git = atom({ plugin: 'tailgate', key: 'git' } as const, false)
-const tasks = atom({ plugin: 'tailgate', key: 'tasks' } as const, [])
-
-/** A Tasks row's kind, as the Trail names an activity's. */
-const TASK_KIND: Record<BackgroundTask['kind'] | 'agent', { label: string; color: string }> = {
-  cron: { label: 'cron', color: 'suggestion' },
-  wakeup: { label: 'loop', color: 'suggestion' },
-  shell: { label: 'shell', color: 'bashBorder' },
-  monitor: { label: 'watch', color: 'ide' },
-  agent: { label: 'agent', color: 'claude' },
-}
 
 type PaneRender = Extract<RenderInput, { component: 'Pane' }>
 type PaneScroll = UiScrollInput
@@ -109,14 +98,7 @@ export async function renderPane($: EngineInterface, e: PaneRender) {
   const gitNote = typeof gitView === 'string' ? gitView : null
   const focus = focused && gitView && typeof gitView !== 'string' ? { ...focused, view: gitView } : focused
   const isIdle = list.length === 0
-  // Background work still standing, then the subagents at work: newest first.
   const agents = await $.agent.list().catch(() => [])
-  const taskRows = [
-    ...(await read($, tasks)).filter(x => isAlive(x, t)),
-    ...agents
-      .filter(g => g.status === 'running')
-      .map(g => ({ id: g.id, kind: 'agent' as const, label: `${g.type}: ${g.description}`, dueAt: null, startedAt: g.startTime })),
-  ]
 
   // The header names the agent whose move is on show.
   const shownAgent = (focus ?? pool[0])?.agentId ?? null
@@ -158,7 +140,7 @@ export async function renderPane($: EngineInterface, e: PaneRender) {
   const isRoomy = rows >= 34
   const fileRows = isRoomy ? FILE_ROWS : 3
   const trailRows = isRoomy ? TRAIL_ROWS : 3
-  const layout = codeLayout(rows, fileRows, trailRows, TASK_ROWS)
+  const layout = codeLayout(rows, fileRows, trailRows)
   // A block's text runs between the pane's padding, its accent bar and its own padding.
   const inner = width - 5
 
@@ -550,47 +532,12 @@ export async function renderPane($: EngineInterface, e: PaneRender) {
         </Box>,
       )}
 
-      {block(
-        'tasks',
-        'subtle',
-        TASK_ROWS + 1,
-        <Box flexDirection="column">
-          {heading('Tasks', taskRows.length > TASK_ROWS ? `${TASK_ROWS} of ${taskRows.length}` : String(taskRows.length))}
-          {taskRows.length === 0 ? <Text dimColor>○ no crons, loops, background shells or monitors</Text> : ''}
-          {taskRows.slice(0, TASK_ROWS).map(x => {
-            // A cron or wakeup counts down to its next fire; the rest count up from their start.
-            // A recurring cron's next fire is known only at its creation: past it, its schedule says when.
-            const isRecurring = x.kind === 'cron' && 'recurring' in x && x.recurring === true
-            const when =
-              x.dueAt !== null && x.dueAt > t ? `in ${ago(x.dueAt - t)}` : isRecurring ? '' : x.kind === 'cron' || x.kind === 'wakeup' ? 'due' : ago(t - x.startedAt)
-            const what = 'schedule' in x && x.schedule ? `${x.schedule} · ${x.label}` : x.label
-            // A space, the kind padded to six and a space; a space and the time, padded, on the right.
-            const room = inner - 8 - 1 - 7
-            return (
-              <Box key={`k:${x.kind}:${x.id}`} flexDirection="row" height={1}>
-                <Box flexGrow={1} flexShrink={1}>
-                  <Text wrap="truncate-end">
-                    {' '}
-                    <Text bold color={TASK_KIND[x.kind].color}>{TASK_KIND[x.kind].label.padEnd(6)}</Text>{' '}
-                    {clip(oneLine(what), room)}
-                  </Text>
-                </Box>
-                <Box flexShrink={0}>
-                  <Text dimColor>{` ${when.padStart(6)}`}</Text>
-                </Box>
-              </Box>
-            )
-          })}
-        </Box>,
-      )}
-
       <Box flexDirection="row" height={1} gap={1} marginTop={0}>
         <Button key="up" label="↑" hotkey="k" onPress={() => scrollCode($, -SCROLL_STEP)} />
         <Button key="down" label="↓" hotkey="j" onPress={() => scrollCode($, SCROLL_STEP)} />
         <Button key="top" label="top" hotkey="t" onPress={() => scrollCode($, -codeTotal)} />
         <Button key="end" label="end" hotkey="e" onPress={() => scrollCode($, codeTotal)} />
         <Button key="git" label={isGit ? 'file' : 'git'} hotkey="g" onPress={() => update($, git, v => !v)} />
-        {settings.nvimServer ? <Button key="nvim" label="nvim" hotkey="n" onPress={() => (focus ? mirror($, focus) : undefined)} /> : ''}
         {/* The row's free right side: what the whole session has touched. */}
         <Box flexGrow={1} flexShrink={1} justifyContent="flex-end">
           {files.length > 0 ? (

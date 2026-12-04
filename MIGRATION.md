@@ -30,7 +30,7 @@ Migrate my Claude Code plugins from tidefox's marketplace: `ci-watch` was rename
 
 5. Carry the options over. The option names are unchanged:
    - ci-watch → gh-ci: `pollSeconds`, `onFinish`, `blockBackground`
-   - follow → tailgate: `nvimServer`, `codeBackground`
+   - follow → tailgate: `codeBackground`. If follow had `nvimServer`, also install `nvim-mirror@MKT` in that scope and put `nvimServer` under it.
 
    For each scope that had options, write them under `pluginConfigs["<new>@MKT"].options` in that same settings file. For user scope, you may instead use `claude plugin configure <new>@MKT --values-stdin`, which takes a JSON object of strings. If you edit a file, edit the JSON precisely: keep every other key, never write invalid JSON, and keep the file's indentation. Then delete the now-dead `pluginConfigs["<old>@MKT"]` and `enabledPlugins["<old>@MKT"]` entries if they are still there.
 
@@ -44,3 +44,27 @@ Migrate my Claude Code plugins from tidefox's marketplace: `ci-watch` was rename
 
 Don't touch any other plugin or marketplace, and don't delete the plugin cache folders by hand.
 ```
+
+## The 2026-12-04 split
+
+gh-ci 0.9.0 and tailgate 0.10.0 each do one thing now. Their other features moved into plugins of their own:
+
+| Feature | Was in | Now in | Command |
+| --- | --- | --- | --- |
+| Running actions block | gh-ci | `gh-actions` | `/gh-actions` |
+| Tasks block and the footer's `N tasks` | tailgate | `bg-tasks` | `/bg-tasks` |
+| Paths underlined in the prompt | tailgate | `path-highlight` | none |
+| Neovim mirror (`nvimServer`) | tailgate | `nvim-mirror` | none |
+
+Install the ones you used, in the same scope as tailgate or gh-ci:
+
+```
+/plugin install bg-tasks --marketplace tidefox/claude-plugins
+```
+
+Changes in behaviour:
+- `nvimServer` does not carry over: set it again under nvim-mirror in `/config`. The mirror now follows the agent's moves only, not what you pin in tailgate's pane, and tailgate's `n` button is gone.
+- gh-actions lists runs in the session's repo only, not in the repos of PRs gh-ci watches. It polls while its pane is open, with its own `pollSeconds` and `blockBackground`.
+- path-highlight learns paths from Read, Edit, Write and NotebookEdit, not from shell commands or search hits.
+- bg-tasks sees only the tasks started while it is loaded.
+- tailgate's footer chips are now plain footer labels on one row, beside other mods' labels, instead of its own two-row block.

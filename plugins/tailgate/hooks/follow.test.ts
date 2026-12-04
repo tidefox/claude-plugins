@@ -6,9 +6,7 @@ import { buildHunk, diffRows } from './diff'
 import { autoTop, cellWidth, clip, codeLayout, expandTabs, shortenPath, thumb, wrapCells, wrapRows } from './layout'
 import { grepFiles, isScratchPath, namedPaths, parseShell, shellDir } from './parse'
 import { clean, lineOf, oneLine, splitLines } from './text'
-import { pathRuns } from './paths'
 import { env } from './state'
-import { endedIn, isAlive, taskOf } from './tasks'
 
 test('finds the line an edit lands on', async () => {
   const text = 'a\nb\nc\nneedle\ne\n'
@@ -200,8 +198,8 @@ test('shortens a path from the middle, keeping its file name', async () => {
 })
 
 test('keeps the layout fixed and centres the focus a third down', async () => {
-  expect(codeLayout(40, 5, 6, 3)).toEqual({ codeTop: 4, codeRows: 15 })
-  expect(codeLayout(16, 3, 3, 3).codeRows).toBe(4)
+  expect(codeLayout(40, 5, 6)).toEqual({ codeTop: 4, codeRows: 20 })
+  expect(codeLayout(16, 3, 3).codeRows).toBe(4)
   expect(autoTop(50, 300, 30)).toBe(40)
   expect(autoTop(2, 300, 30)).toBe(0)
   expect(autoTop(295, 300, 30)).toBe(270)
@@ -234,38 +232,4 @@ test('reads the files a Grep matched, with the first matching line', () => {
 test('cuts a megabyte line, as a minified bundle has, before it is drawn', async () => {
   expect(clean('x'.repeat(3_000_000)).length).toBeLessThan(2000)
   expect(clean('short\x01')).toBe('short')
-})
-
-test('underlines the paths the agent touched, whole, at word edges', async () => {
-  env.root = '/work/app'
-  const act = (path: string, kind: Activity['kind']) => ({ path, kind }) as Activity
-  // Newest first: the edit of main.ts wins over its older read.
-  const list = [act('/work/app/src/main.ts', 'edit'), act('/work/app/src/main.ts', 'read'), act('/work/app/Makefile', 'read')]
-  const text = 'fix src/main.ts:12 then main.ts, not domain.tsx or /work/app/src/main.ts. Makefile too'
-  const runs = pathRuns(text, list)
-  const at = (s: string, from = 0) => text.indexOf(s, from)
-  expect(runs).toEqual([
-    { start: at('src/main.ts'), end: at('src/main.ts') + 11, underline: true, color: 'warning' },
-    { start: at(' main.ts') + 1, end: at(' main.ts') + 8, underline: true, color: 'warning' },
-    { start: at('/work/app/src/main.ts'), end: at('/work/app/src/main.ts') + 21, underline: true, color: 'warning' },
-    // At the project's top, its relative path is its bare name.
-    { start: at('Makefile'), end: at('Makefile') + 8, underline: true, color: 'suggestion' },
-  ])
-  // A name with no extension is matched only as a path; nothing touched, nothing painted.
-  expect(pathRuns('Makefile', [act('/elsewhere/Makefile', 'read')])).toEqual([])
-  expect(pathRuns('anything', [])).toEqual([])
-  env.root = ''
-})
-
-test('reads which task a call starts or stops, and when each kind runs out', async () => {
-  expect(taskOf('ScheduleWakeup', { stop: true }, { stopped: true }, 0)).toEqual({ stop: 'wakeup' })
-  expect(taskOf('TaskStop', { task_id: 'b9' }, { message: '', task_id: 'b9', task_type: 'shell' }, 0)).toEqual({ stop: 'b9' })
-  expect(taskOf('Bash', { command: 'ls' }, { stdout: '', stderr: '', interrupted: false }, 0)).toBeUndefined()
-  const once = taskOf('CronCreate', { cron: '30 14 * * *', prompt: 'remind me', recurring: false }, { id: 'c2', humanSchedule: 'at 14:30', recurring: false, nextFireAt: 1000 }, 0)?.start
-  expect(once && isAlive(once, 1000 + 59_000)).toBe(true)
-  expect(once && isAlive(once, 1000 + 61_000)).toBe(false)
-  const persistent = taskOf('Monitor', { description: 'd', timeout_ms: 0 }, { taskId: 'm2', timeoutMs: 0, persistent: true }, 0)?.start
-  expect(persistent && isAlive(persistent, 1e12)).toBe(true)
-  expect(endedIn('<task-notification><task-id>x</task-id><status>killed</status></task-notification>')).toEqual(['x'])
-  expect(endedIn('<task-notification><task-id>x</task-id></task-notification>')).toEqual([])
 })

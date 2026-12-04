@@ -1,6 +1,6 @@
 {
   "name": "gh-ci",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "author": { "name": "tidefox" },
   "description": "Watches CI on PRs Claude drafts or opens, and on the branch's PR: a live pane with per-check status, failed jobs' log tails, merge conflicts and unresolved review threads, the status line, and a notification when CI settles",
   "types": "./types/index.d.ts",

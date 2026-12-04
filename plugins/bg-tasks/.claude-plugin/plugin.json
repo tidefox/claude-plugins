@@ -1,0 +1,9 @@
+{
+  "name": "bg-tasks",
+  "version": "0.1.0",
+  "author": {
+    "name": "tidefox"
+  },
+  "description": "What is still running in the background: a live pane listing the crons, /loop wakeups, background shells, monitors and subagents the agent left running, and a task count in the footer",
+  "types": "./types/index.d.ts"
+}

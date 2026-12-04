@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { LOG_LINES, STRIP_FADE_MS, parseCheckRuns, parseFailedLog, parseHttp, parseStatuses, parseThreads, UNFOCUSED_SLOWDOWN, checkLines, ciState, findPr, focusOf, paneLayout, parseRuns, phaseOf, stripOf, wrapCells } from './register'
+import { LOG_LINES, STRIP_FADE_MS, parseCheckRuns, parseFailedLog, parseHttp, parseStatuses, parseThreads, UNFOCUSED_SLOWDOWN, checkLines, ciState, findPr, focusOf, paneLayout, phaseOf, stripOf, wrapCells } from './register'
 import type { WatchedPr } from '../types'
 
 const URL = 'https://github.com/acme/app/pull/42'
@@ -63,7 +63,6 @@ function fakeGh(opts: { pull: () => Pull; checkRuns: () => string; workflow?: st
     }
     // The branch's PR at session start: none.
     if (argv[2] === 'view' && argv[3] === '--json') return { exitCode: 1, stdout: '', stderr: 'no pull requests found' }
-    if (argv[1] === 'repo') return { exitCode: 0, stdout: 'acme/app\n', stderr: '' }
     return { exitCode: 1, stdout: '', stderr: `unexpected ${argv.join(' ')}` }
   }
   const handler = (_: unknown, e: { argv: readonly string[] }) => ({ value: { ...answer(e.argv), isStdoutTruncated: false, isStderrTruncated: false } }) as never
@@ -105,8 +104,8 @@ test('fits the checks list to its rows: failures first, passed and skipped colla
   expect(text(2)).toEqual(['fail:job-2', 'pending:job-3'])
   expect(text(1)).toEqual(['2 more'])
   // The layout keeps the header, the PR list and the buttons: the checks get the rest.
-  expect(paneLayout(30)).toEqual({ listRows: 6, cardRows: 13 })
-  expect(paneLayout(40)).toEqual({ listRows: 6, cardRows: 23 })
+  expect(paneLayout(30)).toEqual({ listRows: 6, cardRows: 19 })
+  expect(paneLayout(40)).toEqual({ listRows: 6, cardRows: 29 })
 })
 
 test('focuses the pinned PR, else the newest running one', async () => {
@@ -375,7 +374,7 @@ test('stacks a card per PR and scrolls them inside their rows', async ($, on) =>
     requestId: 'gh-ci',
     props: { title: 'gh-ci', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 16 }, view: {} } as never,
   })
-  // The newest PR's card fills the four rows; the older one waits below.
+  // The newest PR's card fills the five rows; the older one waits below.
   expect(await ui.find({ key: `${other}:0` })).toBeDefined()
   expect(await ui.find({ key: `${URL}:0` })).toBeUndefined()
   await ui.press({ key: 'down' })
@@ -385,13 +384,10 @@ test('stacks a card per PR and scrolls them inside their rows', async ($, on) =>
   await ui.unmount()
 })
 
-test('reads in-progress runs, and an answer of gh api -i', () => {
-  const [run] = parseRuns({ workflow_runs: [{ html_url: 'u', name: 'ci', display_title: 't', head_branch: 'main', event: 'push', run_started_at: '2026-10-09T10:00:00Z' }] })
+test('reads an answer of gh api -i', () => {
   expect(parseHttp('HTTP/2.0 304 Not Modified\r\nETag: W/"abc"\r\nX-Other: 1\r\n\r\n')).toEqual({ status: 304, etag: 'W/"abc"', body: '' })
   expect(parseHttp('HTTP/2.0 200 OK\nEtag: "e"\n\n{"a":1}')).toEqual({ status: 200, etag: '"e"', body: '{"a":1}' })
   expect(parseHttp('').status).toBe(0)
-  expect(run).toMatchObject({ url: 'u', name: 'ci', branch: 'main' })
-  expect(run?.startedAt).toBe(Date.parse('2026-10-09T10:00:00Z'))
 })
 
 test('says the CI state in a few cells, and lights the edge strip by it', async () => {

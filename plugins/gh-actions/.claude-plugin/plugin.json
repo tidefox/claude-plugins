@@ -1,0 +1,21 @@
+{
+  "name": "gh-actions",
+  "version": "0.1.0",
+  "author": { "name": "tidefox" },
+  "description": "Lists every GitHub Actions run in progress in the session's repo, whoever started it, in a live pane",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "pollSeconds": {
+      "type": "number",
+      "title": "Poll interval (seconds)",
+      "description": "How often the runs in progress are asked while the pane is open",
+      "default": 30
+    },
+    "blockBackground": {
+      "type": "string",
+      "title": "Block background",
+      "description": "auto: a shade dimmer than the terminal, by theme. none: no fill. Or any color, e.g. #1e1e2e",
+      "default": "auto"
+    }
+  }
+}

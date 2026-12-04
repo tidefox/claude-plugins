@@ -4,7 +4,7 @@ import type { EngineInterface, ToolCallResult } from 'claude-code'
 import type { BackgroundTask } from '../types'
 import { oneLine } from './text'
 
-const tasks = atom({ plugin: 'tailgate', key: 'tasks' } as const, [])
+const tasks = atom({ plugin: 'bg-tasks', key: 'tasks' } as const, [])
 
 /** How long past its fire time a one-shot cron or a wakeup stays listed: the turn it starts may be queued. */
 const FIRE_GRACE_MS = 60_000

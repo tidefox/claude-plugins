@@ -2,14 +2,12 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 
 import type { Activity } from '../types'
-import { plan, trim, mirror } from './capture'
+import { plan, trim } from './capture'
 import type { Plan } from './capture'
 import { ago, footerWhat, shortPath } from './labels'
 import { clip, shortenPath } from './layout'
 import { renderPane, scrollPane } from './pane'
-import { pathRuns } from './paths'
 import { BADGE, DOCK_MIN_COLUMNS, LINGER_MS, OUTPUT_LINES, PANE, SIDEBAR_COLUMNS, env, settings } from './state'
-import { apply, endedIn, isAlive, noteTask } from './tasks'
 import { clean, splitLines } from './text'
 
 // The engine reads a file's state by scanning it, so each file that reads or writes these declares them itself.
@@ -18,10 +16,6 @@ const pinned = atom({ plugin: 'tailgate', key: 'pinned' } as const, null)
 const scroll = atom({ plugin: 'tailgate', key: 'scroll' } as const, null)
 /** How far the person scrolled the Files and Trail lists, in rows from the newest. */
 const lists = atom({ plugin: 'tailgate', key: 'lists' } as const, { files: 0, trail: 0 })
-/** Background work: a /clear leaves it be, since it goes on running. */
-const tasks = atom({ plugin: 'tailgate', key: 'tasks' } as const, [])
-/** How often the countdowns redraw, and run-out tasks drop, while any task is listed. */
-const TASK_TICK_MS = 15_000
 
 async function reset($: EngineInterface) {
   await update($, activities, () => [])
@@ -34,7 +28,6 @@ async function reset($: EngineInterface) {
 const openPane = ($: EngineInterface) => $.ui.open({ id: PANE, title: 'tailgate', columns: SIDEBAR_COLUMNS, rows: 30 })
 
 export const register: Register = (on, options) => {
-  settings.nvimServer = String(options.nvimServer ?? '').trim()
   settings.codeBackground = String(options.codeBackground ?? 'auto').trim() || 'auto'
   settings.theme = null
 
@@ -48,13 +41,6 @@ export const register: Register = (on, options) => {
       immediate: true,
     })
     void openPane($)
-    $.clock.every(TASK_TICK_MS, async () => {
-      const list = await read($, tasks)
-      if (list.length === 0) return
-      const t = await $.clock.now()
-      if (list.some(x => !isAlive(x, t))) await apply($, undefined, [])
-      else $.ui.invalidate('ui.render')
-    })
 
     return next(e)
   })
@@ -119,7 +105,6 @@ export const register: Register = (on, options) => {
     }
     const keep = await read($, pinned)
     await update($, activities, list => trim([activity, ...list.filter(a => a.id !== activity.id)], keep))
-    if (keep === null) void mirror($, activity)
 
     const settle = (extra: Partial<Activity>, phase: Activity['phase']) =>
       update($, activities, list => list.map((a): Activity => (a.id === activity.id ? { ...a, ...extra, phase } : a)))
@@ -136,7 +121,6 @@ export const register: Register = (on, options) => {
     type After = Awaited<ReturnType<NonNullable<Plan['after']>>>
     const { more = [], ...extra }: After = p.after && !isError ? await p.after(ran).catch(() => ({})) : {}
     await settle(extra, isError ? 'error' : 'done')
-    await noteTask($, String(e.tool), e as unknown as Record<string, unknown>, ran).catch(() => {})
     if (more.length > 0) {
       const also = more.map((m, i): Activity => ({ ...activity, ...m, id: `${activity.id}#${i + 1}`, phase: 'done' }))
       const keep = await read($, pinned)
@@ -148,34 +132,6 @@ export const register: Register = (on, options) => {
 
     return ran
   }).catch(($, e, next) => next(e))
-
-  // A task's notification says it ended: off the list.
-  on('prompt.submit', async ($, e, next) => {
-    if (e.origin.kind === 'task-notification') {
-      const ids = endedIn(e.text)
-      if (ids.length > 0) await apply($, undefined, ids).catch(() => {})
-    }
-    return next(e)
-  })
-
-  // Paths the agent touched are underlined in the draft, in the color of what it did to them.
-  on('prompt.edit', async ($, e, next) => {
-    const box = await next(e)
-    try {
-      const runs = pathRuns(box.text, await read($, activities))
-      return runs.length === 0 ? box : { ...box, decorations: [...(box.decorations ?? []), ...runs] }
-    } catch {
-      return box
-    }
-  })
-  // A recalled history entry, a clear or a fill changes the draft with no edit: paint it too.
-  on('prompt.change', async ($, e, next) => {
-    try {
-      const runs = pathRuns(e.text, await read($, activities))
-      if (runs.length > 0) void $.prompt.paint({ text: e.text, decorations: runs }).catch(() => {})
-    } catch {}
-    return next(e)
-  })
 
   // A subagent's report joins the trail as it is handed back, read but never changed.
   on('agent.report', async ($, e, next) => {
@@ -206,7 +162,8 @@ export const register: Register = (on, options) => {
     return result
   })
 
-  // The footer's right side, beside the statusline: what the main agent is doing now, so it shows with the pane closed.
+  // The footer's labels: what the main agent is doing now and the subagents at work, added to the
+  // footer's modes and passed on, so other mods' labels (bg-tasks' `2 tasks`) show beside them.
   on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
     const main = (await read($, activities)).filter(a => a.agentId === null)
     const a = main.find(x => x.phase === 'running') ?? main[0]
@@ -214,44 +171,17 @@ export const register: Register = (on, options) => {
     const isRunning = a?.phase === 'running'
     // A finished call lingers a few seconds, then the label goes quiet.
     const doing = a && (isRunning || t - a.at <= LINGER_MS) ? a : null
-    // Subagents at work, by type: `2 agents Explore + general-purpose`, like the model and effort chip.
     const working = (await $.agent.list().catch(() => [])).filter(g => g.status === 'running')
-    const waiting = (await read($, tasks)).filter(x => isAlive(x, t)).length
-    if (!doing && working.length === 0 && waiting === 0 && e.props.modes.length === 0) return next(e)
-    const { Box, Text } = $.ui.resolve(e)
-    const types = [...new Set(working.map(g => g.type))]
-    const what = !doing ? '' : doing.path === null ? footerWhat(doing.label) : `${shortenPath(shortPath(doing), 28)}${doing.line ? `:${doing.line}` : ''}`
-    const modes = e.props.modes.join(' & ')
-    // Two rows, right-aligned: the labels (CI, subagents) over what the agent is doing.
-    return (
-      <Box flexDirection="column" flexGrow={1} alignItems="flex-end">
-        {modes || working.length > 0 || waiting > 0 ? (
-          <Box flexDirection="row" gap={1} justifyContent="flex-end">
-            {modes ? <Text dimColor>{modes}</Text> : ''}
-            {working.length > 0 ? (
-              <Text>
-                <Text bold color="claude">{`${working.length} ${working.length === 1 ? 'agent' : 'agents'}`}</Text>
-                <Text dimColor>{` ${clip(types.join(' + '), 28)}`}</Text>
-              </Text>
-            ) : (
-              ''
-            )}
-            {waiting > 0 ? <Text bold color="suggestion">{`${waiting} ${waiting === 1 ? 'task' : 'tasks'}`}</Text> : ''}
-          </Box>
-        ) : (
-          <Text> </Text>
-        )}
-        {doing ? (
-          <Box flexDirection="row" gap={1} justifyContent="flex-end">
-            <Text bold color={BADGE[doing.kind].color}>{BADGE[doing.kind].label.toLowerCase()}</Text>
-            <Text dimColor={!isRunning} wrap="truncate-end">{what}</Text>
-            {isRunning ? <Text dimColor>{ago(t - doing.at)}</Text> : ''}
-          </Box>
-        ) : (
-          <Text> </Text>
-        )}
-      </Box>
-    )
+    const labels: string[] = []
+    if (working.length > 0) {
+      const types = [...new Set(working.map(g => g.type))]
+      labels.push(`${working.length} ${working.length === 1 ? 'agent' : 'agents'} ${clip(types.join(' + '), 28)}`)
+    }
+    if (doing) {
+      const what = doing.path === null ? footerWhat(doing.label) : shortenPath(shortPath(doing), 28)
+      labels.push(`${BADGE[doing.kind].label.toLowerCase()} ${what}${isRunning ? ` ${ago(t - doing.at)}` : ''}`)
+    }
+    return next(labels.length === 0 ? e : { ...e, props: { ...e.props, modes: [...e.props.modes, ...labels] } })
   }).catch(($, e, next) => next(e))
 
   on('ui.render', { component: 'Pane', requestId: PANE }, renderPane)

@@ -11,7 +11,7 @@
       "name": "gh-ci",
       "source": "./plugins/gh-ci",
       "description": "Watches CI on PRs Claude drafts or opens, and on the branch's PR: a live pane with per-check status, failed jobs' log tails, merge conflicts and unresolved review threads, the status line, and a notification when CI settles",
-      "version": "0.8.0",
+      "version": "0.9.0",
       "category": "productivity",
       "keywords": [
         "ci",
@@ -25,18 +25,70 @@
     {
       "name": "tailgate",
       "source": "./plugins/tailgate",
-      "description": "Follow the agent: a live sidebar showing the file and lines it is reading, editing or writing right now, like Zed's follow mode, and the crons, loops, background shells and monitors it left running",
-      "version": "0.9.1",
+      "description": "Follow the agent: a live sidebar showing the file and lines it is reading, editing or writing right now, like Zed's follow mode",
+      "version": "0.10.0",
       "category": "productivity",
       "keywords": [
         "follow",
         "tailgate",
         "tui",
         "pane",
-        "editor",
-        "nvim",
+        "editor"
+      ]
+    },
+    {
+      "name": "gh-actions",
+      "source": "./plugins/gh-actions",
+      "description": "Lists every GitHub Actions run in progress in the session's repo, whoever started it, in a live pane",
+      "version": "0.1.0",
+      "category": "productivity",
+      "keywords": [
+        "github",
+        "actions",
+        "ci",
+        "gh",
+        "tui"
+      ]
+    },
+    {
+      "name": "bg-tasks",
+      "source": "./plugins/bg-tasks",
+      "description": "What is still running in the background: a live pane listing the crons, /loop wakeups, background shells, monitors and subagents the agent left running, and a task count in the footer",
+      "version": "0.1.0",
+      "category": "productivity",
+      "keywords": [
         "tasks",
-        "cron"
+        "cron",
+        "loop",
+        "monitor",
+        "background",
+        "tui"
+      ]
+    },
+    {
+      "name": "path-highlight",
+      "source": "./plugins/path-highlight",
+      "description": "Underlines the paths the agent touched as you type them in your prompt, in the color of what it did: read blue, edit amber, write green",
+      "version": "0.1.0",
+      "category": "productivity",
+      "keywords": [
+        "prompt",
+        "paths",
+        "highlight",
+        "tui"
+      ]
+    },
+    {
+      "name": "nvim-mirror",
+      "source": "./plugins/nvim-mirror",
+      "description": "Mirror the agent in your Neovim: each file it reads, edits or writes opens there at the line it is on",
+      "version": "0.1.0",
+      "category": "productivity",
+      "keywords": [
+        "nvim",
+        "neovim",
+        "editor",
+        "follow"
       ]
     }
   ]

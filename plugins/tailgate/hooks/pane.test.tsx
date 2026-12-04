@@ -71,7 +71,7 @@ test('follows a read, an edit and a scratchpad write into the pane', async ($, o
     const code = await ui.find({ type: 'Code' })
     // The whole file, the read's first line a third of the way down the window, numbered by the pane's own gutter.
     expect(code?.props.startLine).toBeUndefined()
-    expect(String(code?.props.source).split('\n')[0]).toBe('const line4 = 4')
+    expect(String(code?.props.source).split('\n')[0]).toBe('const line2 = 2')
     expect(await ui.find({ type: 'Text', text: ' 4 ' })).toBeDefined()
     // The lines read are marked, every number padded to the file's widest.
     expect(await ui.find({ type: 'Text', text: '│10 ' })).toBeDefined()
@@ -115,18 +115,18 @@ test('follows a read, an edit and a scratchpad write into the pane', async ($, o
     expect(await ui.find({ type: 'Text', text: /PINNED/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^Read$/ })).toBeDefined()
     // The code window scrolls inside the fixed layout over the whole file.
-    expect(await ui.find({ type: 'Text', text: 'lines 4–22 of 31' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'lines 2–25 of 31' })).toBeDefined()
     await ui.press({ key: 'down' })
-    expect(await ui.find({ type: 'Text', text: 'lines 7–25 of 31' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'lines 5–28 of 31' })).toBeDefined()
     await ui.press({ key: 'up' })
     await ui.press({ key: 'up' })
-    expect(await ui.find({ type: 'Text', text: 'lines 1–19 of 31' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'lines 1–24 of 31' })).toBeDefined()
     await ui.press({ key: 'end' })
-    expect(await ui.find({ type: 'Text', text: 'lines 13–31 of 31' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'lines 8–31 of 31' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /PINNED/ })).toBeDefined()
     // The snap-back button sits beside the chip.
     expect(await ui.find({ type: 'Button', key: 'live' })).toBeDefined()
-    expect(await ui.find({ type: 'Box', key: 'code' })).toMatchObject({ props: { height: 19 } })
+    expect(await ui.find({ type: 'Box', key: 'code' })).toMatchObject({ props: { height: 24 } })
     await ui.press({ key: 'live' })
     expect(await ui.find({ type: 'Text', text: /LIVE/ })).toBeDefined()
     await ui.unmount()
@@ -382,24 +382,6 @@ test("shows a subagent's report in the trail, and hands the report on unchanged"
   await ui.unmount()
 })
 
-test('underlines a touched path as the person types it', async ($, on) => {
-  mock.clock(on, { now: Date.parse('2026-10-20T10:00:00Z') })
-  on('fs.read', () => ({ value: 'a\n' }) as never)
-  on('session.cwd', () => ({ value: '/work/app' }) as never)
-  on('session.root', () => ({ value: '/work/app' }) as never)
-  on('ui.status', () => ({ value: undefined }) as never)
-  on('tool.call', () => ({ result: {} as never, text: 'ok' }))
-  // The editor's own answer: the splice applied.
-  on('prompt.edit', (_, e) => ({ text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end), cursor: e.start + e.inputText.length }) as never)
-
-  await $.tool.call({ tool: 'Read', file_path: FILE })
-  // The engine alone raises prompt.edit, so a test's typed `$` leaves it out; the kit raises it all the same.
-  const edit = ($.prompt as unknown as { edit: (e: unknown) => Promise<{ text: string; decorations?: unknown[] }> }).edit
-  const box = await edit({ origin: { kind: 'composer' }, text: 'look at ', cursor: 8, start: 8, end: 8, inputText: 'src/main.ts' })
-  expect(box.text).toBe('look at src/main.ts')
-  expect(box.decorations).toEqual([{ start: 8, end: 19, underline: true, color: 'suggestion' }])
-})
-
 test('shows the whole file against the last commit on g, or says why it cannot', async ($, on) => {
   mock.clock(on, { now: Date.parse('2026-10-20T10:00:00Z') })
   const OTHER = '/elsewhere/notes.ts'
@@ -439,72 +421,26 @@ test('shows the whole file against the last commit on g, or says why it cannot',
   await ui.unmount()
 })
 
-test('lists crons, a loop wakeup, background shells and monitors in Tasks until each ends', async ($, on) => {
-  const clock = mock.clock(on, { now: Date.parse('2026-10-20T10:00:00Z') })
-  const now = Date.parse('2026-10-20T10:00:00Z')
+test("adds what the agent is doing to the footer's labels and passes them on", async ($, on) => {
+  mock.clock(on, { now: Date.parse('2026-10-20T10:00:00Z') })
+  on('fs.read', () => ({ value: 'a\nb\nc\n' }) as never)
   on('session.cwd', () => ({ value: '/work/app' }) as never)
   on('command.register', () => ({ value: undefined }) as never)
   on('ui.open', () => ({ value: { isPlaced: true } }) as never)
   on('ui.status', () => ({ value: undefined }) as never)
-  on('tool.call', (_, e) => {
-    const result: Record<string, unknown> =
-      e.tool === 'CronCreate'
-        ? { id: 'c1', humanSchedule: 'every 5 minutes', recurring: true, nextFireAt: now + 4 * 60_000 }
-        : e.tool === 'ScheduleWakeup'
-          ? { scheduledFor: now + 20 * 60_000, clampedDelaySeconds: 1200, wasClamped: false }
-          : e.tool === 'Bash'
-            ? { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'b1' }
-            : e.tool === 'Monitor'
-              ? { taskId: 'm1', timeoutMs: 120_000 }
-              : e.tool === 'TaskStop'
-                ? { message: 'stopped', task_id: 'b2', task_type: 'shell' }
-                : { id: 'c1' }
-    return { result: result as never, text: 'ok' }
+  on('tool.call', () => ({ result: {} as never, text: 'ok' }))
+  let modes: readonly string[] = []
+  on('ui.render', { component: 'SessionMode' }, (_, e, next) => {
+    modes = e.props.modes
+    return next(e)
   })
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('session.root', () => ({ value: '/work/app' }) as never)
-  on('env.get', () => ({ value: '/home/me' }) as never)
-  on('prompt.submit', (_, e) => ({ text: e.text }) as never)
-  await $.session.start({ cwd: '/work/app', surface: 'terminal', isInteractive: true })
-
-  await $.tool.call({ tool: 'CronCreate', cron: '*/5 * * * *', prompt: 'check the deploy' })
-  await $.tool.call({ tool: 'ScheduleWakeup', delaySeconds: 1200, reason: 'watching CI run', prompt: '/loop babysit' })
-  await $.tool.call({ tool: 'Bash', command: 'npm run dev', description: 'Start the dev server', run_in_background: true })
-  await $.tool.call({ tool: 'Monitor', description: 'errors in the dev log', timeout_ms: 120_000, command: 'tail -f dev.log' })
-
-  const texts = async () => {
-    const ui = await $.ui.mount({ plugin: 'tailgate', surface: 'terminal', component: 'Pane', requestId: 'tailgate', props: { ...props(), bodyColumns: 80 } })
-    const all = (await ui.findAll({ type: 'Text' })).map(t => (t as unknown as { text: string }).text).join('\n')
+  const footer = async () => {
+    const ui = await $.ui.mount({ plugin: 'tailgate', surface: 'terminal', component: 'SessionMode', props: { modes: ['3 tasks'] } })
+    await ui.drawn()
     await ui.unmount()
-    return all
+    return modes
   }
-  let shown = await texts()
-  expect(shown).toContain('3 of 4')
-  expect(shown).toMatch(/watch .*errors in the dev log/)
-  expect(shown).toMatch(/shell .*Start the dev server/)
-  expect(shown).toMatch(/loop .*watching CI run/)
-  expect(shown).toContain('in 20m')
-
-  // The shell's notification ends it; a monitor's event (no final status) does not end the monitor.
-  await $.prompt.submit({
-    text: '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>done</summary>\n</task-notification>\n<task-notification>\n<task-id>m1</task-id>\n<event>ERROR boom</event>\n</task-notification>',
-    origin: { kind: 'task-notification' },
-  } as never).catch(() => {})
-  shown = await texts()
-  expect(shown).not.toContain('Start the dev server')
-  expect(shown).toContain('errors in the dev log')
-  expect(shown).toMatch(/cron .*every 5 minutes · check the deploy/)
-
-  // Past its first fire a recurring cron's time column goes blank, never a lasting `due`.
-  await clock.advance(300_000)
-  shown = await texts()
-  expect(shown).not.toMatch(/\bdue\b/)
-
-  // The monitor runs out at its deadline; the cron goes when deleted.
-  await clock.advance(121_000)
-  await $.tool.call({ tool: 'CronDelete', id: 'c1' })
-  shown = await texts()
-  expect(shown).not.toContain('errors in the dev log')
-  expect(shown).not.toContain('check the deploy')
-  expect(shown).toMatch(/loop .*watching CI run/)
+  expect(await footer()).toEqual(['3 tasks'])
+  await $.tool.call({ tool: 'Read', file_path: FILE })
+  expect(await footer()).toEqual(['3 tasks', 'read src/main.ts:1-3'])
 })

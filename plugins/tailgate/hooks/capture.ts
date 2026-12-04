@@ -3,7 +3,7 @@ import type { EngineInterface, ToolCallInput, ToolCallResult } from 'claude-code
 import type { Activity, ActivityKind, DiffView, FileView } from '../types'
 import { buildHunk } from './diff'
 import { BINARY, isScratchPath, namedPaths, parseShell, resultText, grepFiles, shellDir } from './parse'
-import { EDIT_CONTEXT, HUNK_CAP, MAX_ACTIVITIES, MAX_FILE_CHARS, MAX_VIEWS, OUTPUT_LINES, READ_WINDOW, env, settings } from './state'
+import { EDIT_CONTEXT, HUNK_CAP, MAX_ACTIVITIES, MAX_FILE_CHARS, MAX_VIEWS, OUTPUT_LINES, READ_WINDOW, env } from './state'
 import { clean, lineOf, oneLine, splitLines } from './text'
 
 // ── capture ────────────────────────────────────────────────────────────────
@@ -368,17 +368,4 @@ export function trim(list: Activity[], keep: string | null): Activity[] {
   return [...kept, ...(held ? [held] : [])].map((a, i) =>
     i < MAX_VIEWS || a.id === keep || a.view === null ? a : { ...a, view: null },
   )
-}
-
-const escapeVim = (path: string) => path.replace(/([ \\%#|"'])/g, '\\$1').replace(/</g, '<lt>')
-
-export async function mirror($: EngineInterface, a: Activity) {
-  if (!settings.nvimServer || a.path === null || a.kind === 'other') return
-  const keys = `<C-\\><C-N>:e +${a.line ?? 1} ${escapeVim(a.path)}<CR>zz`
-  try {
-    const run = await $.process.run(['nvim', '--server', settings.nvimServer, '--remote-send', keys], { timeoutMs: 2000 })
-    if (run.exitCode !== 0) $.ui.status(`tailgate: nvim at ${settings.nvimServer} did not answer`)
-  } catch {
-    $.ui.status('tailgate: nvim is not on PATH')
-  }
 }

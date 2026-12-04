@@ -18,8 +18,7 @@ A Claude Code mod that watches CI on pull requests the agent drafts or opens.
   skipped checks collapse to a count when one PR's checks would fill the window). Below it, a
   Pull requests block of six fixed rows lists the watched PRs (a whole row lights under the pointer); click one to pin it, `f` to follow the
   newest running PR again. Buttons along the bottom: **re-run failed**, **refresh** (`u`),
-  **unwatch**, **clear settled**. Between the list and the buttons, a **Running actions** block lists every
-  GitHub Actions run in progress in the session's repo and the watched PRs' repos (`gh run list`), whoever started it. Before any PR is watched the same layout draws blank, with
+  **unwatch**, **clear settled**. Before any PR is watched the same layout draws blank, with
   an `○ IDLE` chip and a legend.
 - **Block background:** a shade dimmer than the terminal (by theme). Set `blockBackground` in
   `/config` to `none`, or to any color such as `#1e1e2e`.
@@ -32,7 +31,7 @@ A Claude Code mod that watches CI on pull requests the agent drafts or opens.
 - **Edge strip** (fullscreen layout): a one-column bar down the left edge behind the transcript.
   Amber fills it from the bottom as checks finish, red once one fails, and green for 30 seconds
   after CI passes. It shows only in blank cells, never under text.
-- **Easy on the rate limit:** every REST call sends the last answer's ETag, so while nothing changed GitHub answers `304 Not Modified`, which does not count against the hourly limit. The Running actions block is asked the same way.
+- **Easy on the rate limit:** every REST call sends the last answer's ETag, so while nothing changed GitHub answers `304 Not Modified`, which does not count against the hourly limit.
 - **Why it failed:** once CI settles failed, the last lines of each failed job's log (`gh run view --log-failed`) show under that check in the card.
 - **What else blocks it:** a card says when the PR has a merge conflict and how many review threads are unresolved (review threads are GraphQL alone, asked in a lane four times slower). A settled PR is still checked, four times less often, while the pane is open.
 - **On finish**: a toast and a desktop notification. Optionally (`onFinish` in `/config`) it

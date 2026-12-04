@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, UiScrollInput, UiScrollResult } from 'claude-code'
 
-import type { Check, CheckBucket, Phase, WatchedPr, WorkflowRun } from '../types'
+import type { Check, CheckBucket, Phase, WatchedPr } from '../types'
 
 const PANE = 'gh-ci'
 /** The dock width asked for beside a fullscreen transcript, as follow asks; the person's own drag wins. */
@@ -16,7 +16,6 @@ const now = atom({ plugin: 'gh-ci', key: 'now' } as const, 0)
 const paneShown = atom({ plugin: 'gh-ci', key: 'paneShown' } as const, false)
 const pinned = atom({ plugin: 'gh-ci', key: 'pinned' } as const, null)
 const scroll = atom({ plugin: 'gh-ci', key: 'scroll' } as const, 0)
-const runs = atom({ plugin: 'gh-ci', key: 'runs' } as const, [])
 
 const PR_URL = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g
 const PR_REF = /([\w.-]+\/[\w.-]+)#(\d+)/
@@ -106,18 +105,6 @@ export function parseStatuses(body: unknown): Check[] {
       completedAt: state === 'pending' ? null : toTime(row.updated_at),
     }
   })
-}
-
-/** GitHub Actions runs in progress, from `actions/runs`. */
-export function parseRuns(body: unknown): WorkflowRun[] {
-  return rowsOf(body, 'workflow_runs').map(row => ({
-    url: String(row.html_url ?? ''),
-    name: String(row.name ?? ''),
-    title: String(row.display_title ?? ''),
-    branch: String(row.head_branch ?? ''),
-    event: String(row.event ?? ''),
-    startedAt: toTime(row.run_started_at),
-  }))
 }
 
 /** An answer of `gh api -i`: its HTTP status, ETag and body. */
@@ -247,8 +234,6 @@ export function focusOf(list: WatchedPr[], pin: string | null): WatchedPr | unde
 
 /** Rows the PR list always shows. */
 const LIST_ROWS = 6
-/** Rows the running-actions block always shows. */
-const RUN_ROWS = 4
 /** Rows a wheel tick or j/k moves the cards. */
 const SCROLL_STEP = 3
 /** The cards' first row from the pane's top: the header, then a gap. */
@@ -256,11 +241,10 @@ const CARDS_TOP = 2
 
 /**
  * The fixed layout's rows, top to bottom: header, gap, the cards (one per PR, scrolling
- * inside their rows), gap + heading + six rows for the PR list, the same with four rows for
- * the running actions, and the buttons.
+ * inside their rows), gap + heading + six rows for the PR list, and the buttons.
  */
 export function paneLayout(bodyRows: number) {
-  return { listRows: LIST_ROWS, cardRows: Math.max(4, bodyRows - CARDS_TOP - (2 + LIST_ROWS) - (2 + RUN_ROWS) - 1) }
+  return { listRows: LIST_ROWS, cardRows: Math.max(4, bodyRows - CARDS_TOP - (2 + LIST_ROWS) - 1) }
 }
 
 /** A scrollbar's thumb over `rows` cells for a window at `top` of `total`: where it starts and how long. */
@@ -553,44 +537,10 @@ async function readFailedLogs($: EngineInterface, pr: WatchedPr): Promise<Record
   return logs
 }
 
-let runsAt = 0
-let runsBusy = false
-
-/** The session's own repo (`owner/name`), asked once; null outside a GitHub checkout. */
-let homeRepo: Promise<string | null> | null = null
-
-/** Every GitHub Actions run in progress, whatever started it: the session's repo and each watched PR's. */
-async function pollRuns($: EngineInterface, list: WatchedPr[]) {
-  if (runsBusy) return
-  runsBusy = true
-  try {
-    homeRepo ??= $.process
-      .run(['gh', 'repo', 'view', '--json', 'nameWithOwner', '-q', '.nameWithOwner'])
-      .then(res => (res.exitCode === 0 && res.stdout.trim() ? res.stdout.trim() : null))
-      .catch(() => null)
-    const home = await homeRepo
-    const repos = [...new Set([...(home ? [home] : []), ...list.map(pr => pr.repo)])]
-    const found = await Promise.all(
-      repos.map(r => getJson($, `repos/${r}/actions/runs?status=in_progress&per_page=20`).then(parseRuns, () => [])),
-    )
-    const all = [...new Map(found.flat().map(r => [r.url, r])).values()]
-    await update($, runs, () => all.sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0)))
-  } catch {
-    // gh missing or signed out: the PR polls already say so.
-  } finally {
-    runsBusy = false
-  }
-}
-
 async function tick($: EngineInterface) {
   const t = await $.clock.now()
   const list = await read($, prs)
   const every = isWindowFocused ? pollMs : pollMs * UNFOCUSED_SLOWDOWN
-  if ((await read($, paneShown)) && t - runsAt >= every) {
-    runsAt = t
-    void pollRuns($, list)
-  }
-  if ((await read($, runs)).length > 0) await update($, now, () => t)
   // A pass keeps the edge strip lit a while: keep redrawing until it goes out.
   const isFading = list.some(pr => pr.phase === 'passed' && pr.finishedAt !== null && t - pr.finishedAt < STRIP_FADE_MS + TICK_MS)
   if (list.some(isActive) || isFading) await update($, now, () => t)
@@ -709,7 +659,6 @@ export const register: Register = (on, options) => {
     // A terminal without OSC 8 draws a Link's text then its whole URL: the terminal gets the URL as its own row instead.
     const isDesktop = e.surface === 'desktop'
     const list = await read($, prs)
-    const running = await read($, runs)
     const pin = await read($, pinned)
     const t = Math.max(await read($, now), await $.clock.now())
     const width = Math.max(24, e.props.bodyColumns)
@@ -970,26 +919,6 @@ export const register: Register = (on, options) => {
       )
     }
 
-    const runRow = (run: WorkflowRun) => {
-      const age = run.startedAt === null ? '' : duration(t - run.startedAt)
-      const flow = clip(run.name, Math.floor(inner / 3))
-      const room = inner - 2 - cellWidth(flow) - 3 - (age ? age.length + 1 : 0)
-      const label = `${flow} › ${clip(`${run.title}${run.branch ? ` ⎇ ${run.branch}` : ''}`, room)}`
-      return (
-        <Box key={`r:${run.url}`} flexDirection="row" height={1}>
-          <Box flexShrink={0}>
-            <Text color="warning">{spin} </Text>
-          </Box>
-          <Box flexGrow={1} flexShrink={1}>
-            <Text wrap="truncate-end">{isDesktop ? <Link href={run.url}>{label}</Link> : label}</Text>
-          </Box>
-          <Box flexShrink={0}>
-            <Text dimColor>{age ? ` ${age}` : ''}</Text>
-          </Box>
-        </Box>
-      )
-    }
-
     // Every PR's card, the focused one first, a blank row between: the window shows the rows from the scrolled top.
     const cardList = focus ? [focus, ...list.filter(pr => pr !== focus)] : []
     const cardLines = cardList.flatMap((pr, i) => [...(i > 0 ? [null] : []), ...card(pr)])
@@ -1056,17 +985,6 @@ export const register: Register = (on, options) => {
             {heading('Pull requests', list.length > layout.listRows ? `${layout.listRows} of ${list.length}` : String(list.length))}
             {isIdle ? <Text dimColor>○ none yet</Text> : ''}
             {list.slice(0, layout.listRows).map(prRow)}
-          </Box>,
-        )}
-
-        {block(
-          'runs',
-          'warning',
-          RUN_ROWS + 1,
-          <Box flexDirection="column">
-            {heading('Running actions', running.length > RUN_ROWS ? `${RUN_ROWS} of ${running.length}` : String(running.length))}
-            {running.length === 0 ? <Text dimColor>○ nothing running</Text> : ''}
-            {running.slice(0, RUN_ROWS).map(runRow)}
           </Box>,
         )}
 

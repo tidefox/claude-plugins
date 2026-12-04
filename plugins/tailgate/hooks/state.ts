@@ -21,8 +21,6 @@ export const ACTION = 17
 export const MAX_FILE_CHARS = 4_000_000
 export const TRAIL_ROWS = 6
 export const FILE_ROWS = 6
-/** Rows the Tasks block always shows: crons, wakeups, background shells, monitors, subagents at work. */
-export const TASK_ROWS = 3
 /** Rows a wheel tick or j/k moves the code window. */
 export const SCROLL_STEP = 3
 
@@ -50,8 +48,7 @@ export const env = {
   home: '',
 }
 
-export const settings: { nvimServer: string; codeBackground: string; theme: string | null } = {
-  nvimServer: '',
+export const settings: { codeBackground: string; theme: string | null } = {
   codeBackground: 'auto',
   theme: null,
 }
